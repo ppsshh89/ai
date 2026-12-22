@@ -1079,8 +1079,8 @@ private fun AiBubbleRow(
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (isCarbon) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1128,12 +1128,23 @@ private fun AiBubbleRow(
                                 }
                             }
                             ResponseStatus.COMPLETED -> {
-                                Text(
-                                    text = response.text,
-                                    color = ChatColors.TextPrimary,
-                                    fontSize = 14.sp,
-                                    lineHeight = 21.sp
-                                )
+                                val boldHighlight = if (isCarbon) Color(0xFFFFE3E3) else Color(0xFFFFF3BF)
+                                val paragraphs = splitIntoParagraphs(response.text)
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    paragraphs.forEach { paragraph ->
+                                        Text(
+                                            text = buildBubbleAnnotatedString(
+                                                paragraph = paragraph,
+                                                accentColor = accent,
+                                                boldColor = boldHighlight
+                                            ),
+                                            color = ChatColors.TextPrimary,
+                                            fontSize = 14.5.sp,
+                                            lineHeight = 24.sp,
+                                            letterSpacing = 0.1.sp
+                                        )
+                                    }
+                                }
                                 if (response.sources.isNotEmpty()) {
                                     SourceLinksRow(
                                         sources = response.sources,

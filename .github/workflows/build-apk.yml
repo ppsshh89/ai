@@ -19,20 +19,24 @@ jobs:
 
     steps:
       - name: 저장소 체크아웃
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: JDK 17 설정
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Gradle 캐시 설정
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: Gradle 실행 권한 부여
         working-directory: android
         run: chmod +x gradlew
+
+      - name: 로컬 단위 테스트 검증
+        working-directory: android
+        run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: 디버그/릴리즈 APK 빌드
         working-directory: android
@@ -46,7 +50,7 @@ jobs:
           ls -lh dist/
 
       - name: GitHub Actions 아티팩트 업로드
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: 4element-ai-chat-apk
           path: dist/*.apk
@@ -54,7 +58,7 @@ jobs:
 
       - name: 최신 GitHub Release 자동 갱신 (main 브랜치)
         if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
           name: 4원소 AI 단톡방 최신 APK
@@ -63,6 +67,8 @@ jobs:
 
             - 외부 유료 API / `GEMINI_API_KEY` 미사용
             - 지정된 삼성 브라우저 기반 구글 검색 AI 모드 4개 주소(Hydrogen → Helium → Neon → Carbon) 전용
+            - 하단 면책문구·약관·출처 카드 100% 절단 + 첫 주어·인라인 고유명사 보존
+            - 마크다운 볼드(`**강조**`) 렌더링·문단 여백·줄간격(24sp) 가독성 개선
             - 사이드바 오염 텍스트 차단 + 제미나이 스타일 좌측 대화목록·새 채팅 UI
             - 고정 서명 키 적용 (향후 업데이트 시 앱 삭제 없이 덮어쓰기 설치 가능)
 

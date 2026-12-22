@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>4원소 AI 원탁회의 런처</title>
+  <style>
+    :root {
+      --bg: #121418; --card: #1e222a; --text: #f1f3f5; --sub: #9aa0a6;
+      --h-col: #4dabf7; --he-col: #ffd43b; --ne-col: #69db7c; --c-col: #ff6b6b;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); line-height: 1.45; }
+    h1 { font-size: 1.25rem; margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+    .desc { font-size: 0.85rem; color: var(--sub); margin-bottom: 16px; }
+    .card { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 14px; border: 1px solid #2c313c; }
+    .step-title { font-size: 0.95rem; font-weight: 700; margin-bottom: 10px; color: #e9ecef; }
+    textarea, input {
+      width: 100%; background: #15181e; color: var(--text); border: 1px solid #343a46;
+      border-radius: 10px; padding: 10px; font-size: 0.92rem; resize: vertical;
+    }
+    textarea:focus, input:focus { outline: none; border-color: var(--h-col); }
+    .btn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+    button {
+      border: none; border-radius: 10px; padding: 11px 8px; font-weight: 700;
+      font-size: 0.88rem; cursor: pointer; transition: opacity 0.15s; color: #121418;
+    }
+    button:active { opacity: 0.75; }
+    .btn-h { background: var(--h-col); }
+    .btn-he { background: var(--he-col); }
+    .btn-ne { background: var(--ne-col); }
+    .btn-c { background: var(--c-col); color: #fff; width: 100%; padding: 14px; font-size: 1rem; margin-top: 6px; }
+    .btn-sub { background: #2c323f; color: var(--text); padding: 6px 10px; font-size: 0.78rem; font-weight: 600; }
+    .ans-header { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 6px; font-size: 0.85rem; font-weight: 600; }
+    .badge { padding: 2px 7px; border-radius: 6px; color: #121418; font-weight: 700; font-size: 0.78rem; }
+    .toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #343a40; color: #fff; padding: 10px 16px; border-radius: 20px;
+      font-size: 0.85rem; display: none; z-index: 999; box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    }
+  </style>
+</head>
+<body>
+
+  <h1>🧪 4원소 AI 원탁회의</h1>
+  <div class="desc">구글 검색 AI 모드 즐겨찾기 기반 (API 비용 0원)</div>
+
+  <!-- 1단계 -->
+  <div class="card">
+    <div class="step-title">1. 공통 질문 던지기</div>
+    <textarea id="question" rows="2" placeholder="예: 오창 양청리에서 제일 유명한 삼겹살집이 뭐야?"></textarea>
+    <div class="btn-grid">
+      <button class="btn-h" onclick="askModel('hydrogen')">Hydrogen 질문</button>
+      <button class="btn-he" onclick="askModel('helium')">Helium 질문</button>
+      <button class="btn-ne" onclick="askModel('neon')">Neon 질문</button>
+    </div>
+  </div>
+
+  <!-- 2단계 -->
+  <div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <div class="step-title" style="margin:0;">2. 각 비서 답변 모아담기</div>
+      <button class="btn-sub" onclick="clearAll()">초기화</button>
+    </div>
+
+    <div class="ans-header">
+      <span><span class="badge" style="background:var(--h-col)">Hydrogen</span> 의견</span>
+      <button class="btn-sub" onclick="pasteTo('ans-h')">📋 클립보드 붙여넣기</button>
+    </div>
+    <textarea id="ans-h" rows="2" placeholder="Hydrogen 답변 복사 후 위 버튼 터치 (비워둬도 됨)"></textarea>
+
+    <div class="ans-header">
+      <span><span class="badge" style="background:var(--he-col)">Helium</span> 의견</span>
+      <button class="btn-sub" onclick="pasteTo('ans-he')">📋 클립보드 붙여넣기</button>
+    </div>
+    <textarea id="ans-he" rows="2" placeholder="Helium 답변 복사 후 위 버튼 터치 (비워둬도 됨)"></textarea>
+
+    <div class="ans-header">
+      <span><span class="badge" style="background:var(--ne-col)">Neon</span> 의견</span>
+      <button class="btn-sub" onclick="pasteTo('ans-ne')">📋 클립보드 붙여넣기</button>
+    </div>
+    <textarea id="ans-ne" rows="2" placeholder="Neon 답변 복사 후 위 버튼 터치 (비워둬도 됨)"></textarea>
+  </div>
+
+  <!-- 3단계 -->
+  <div class="card">
+    <div class="step-title">3. Carbon 의장 최종 결론</div>
+    <button class="btn-c" onclick="askCarbon()">⚖️ 카본(Carbon)에게 종합 판결 요청</button>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const URLS = {
+      hydrogen: "https://google.com",
+      helium:   "https://google.com",
+      neon:     "https://google.com",
+      carbon:   "https://google.com",
+      carbonBlank: "https://google.com"
+    };
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      setTimeout(() => t.style.display = 'none', 2600);
+    }
+
+    function askModel(type) {
+      const q = document.getElementById('question').value.trim();
+      if (!q) { showToast("먼저 1번 칸에 질문을 입력해 주세요!"); return; }
+      window.open(URLS[type] + encodeURIComponent(q), '_blank');
+    }
+
+    async function pasteTo(id) {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (!text) { showToast("클립보드가 비어 있어요."); return; }
+        document.getElementById(id).value = text;
+        showToast("붙여넣기 완료!");
+      } catch (e) {
+        showToast("입력창을 길게 눌러 직접 '붙여넣기' 해주세요!");
+      }
+    }
+
+    function clearAll() {
+      ['question', 'ans-h', 'ans-he', 'ans-ne'].forEach(id => document.getElementById(id).value = '');
+      showToast("모든 입력칸을 비웠어요.");
+    }
+
+    async function askCarbon() {
+      const q = document.getElementById('question').value.trim();
+      const h = document.getElementById('ans-h').value.trim();
+      const he = document.getElementById('ans-he').value.trim();
+      const ne = document.getElementById('ans-ne').value.trim();
+
+      if (!q) { showToast("원래 질문(1번 칸)이 비어 있어요!"); return; }
+      if (!h && !he && !ne) { showToast("최소 1개 이상의 비서 답변을 담아주세요!"); return; }
+
+      const trimText = (txt, max) => txt.length > max ? txt.slice(0, max) + "...(중략)" : txt;
+
+      let fullPrompt = `[원래 질문]\n${q}\n\n아래 AI 비서들의 조사 결과를 팩트체크하고 서로의 장단점을 비교·검증해서 최선의 최종 결론을 내려줘.\n`;
+      if (h) fullPrompt += `\n[Hydrogen 의견]\n${h}\n`;
+      if (he) fullPrompt += `\n[Helium 의견]\n${he}\n`;
+      if (ne) fullPrompt += `\n[Neon 의견]\n${ne}\n`;
+
+      // URL 길이 제한(약 1800자) 안전 체크
+      let shortPrompt = `[질문] ${q}\n아래 의견을 교차검증해 최종 결론 내려줘.\n`
+        + (h ? `[Hydrogen] ${trimText(h, 350)}\n` : '')
+        + (he ? `[Helium] ${trimText(he, 350)}\n` : '')
+        + (ne ? `[Neon] ${trimText(ne, 350)}` : '');
+
+      const targetUrl = URLS.carbon + encodeURIComponent(shortPrompt);
+
+      // 원문 전체는 클립보드에도 백업 복사
+      try { await navigator.clipboard.writeText(fullPrompt); } catch (e) {}
+
+      if (targetUrl.length <= 7500) {
+        window.open(targetUrl, '_blank');
+      } else {
+        showToast("내용이 길어 클립보드에 전체 복사했어요! 열리는 카본 창에 붙여넣어 주세요.");
+        setTimeout(() => window.open(URLS.carbonBlank, '_blank'), 900);
+      }
+    }
+  </script>
+</body>
+</html>

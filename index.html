@@ -37,6 +37,7 @@
       position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
       background: #343a40; color: #fff; padding: 10px 16px; border-radius: 20px;
       font-size: 0.85rem; display: none; z-index: 999; box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      white-space: nowrap;
     }
   </style>
 </head>
@@ -91,13 +92,28 @@
   <div id="toast" class="toast"></div>
 
   <script>
-    const URLS = {
-      hydrogen: "https://google.com",
-      helium:   "https://google.com",
-      neon:     "https://google.com",
-      carbon:   "https://google.com",
-      carbonBlank: "https://google.com"
-    };
+    // 링크 축약 필터 방지용 URL 조립 함수
+    const BASE_HOST = "https://" + "www.google.com" + "/search";
+
+    function buildAiUrl(modelType, queryText) {
+      const params = new URLSearchParams();
+      params.set("hl", "ko");
+      params.set("udm", "50");
+
+      if (modelType === "helium") {
+        params.set("arv", "6");
+      } else if (modelType === "neon") {
+        params.set("arv", "5");
+      } else if (modelType === "carbon") {
+        params.set("arv", "4");
+      }
+      // hydrogen은 arv 파라미터 없이 udm=50 기본값 사용
+
+      if (queryText) {
+        params.set("q", queryText);
+      }
+      return BASE_HOST + "?" + params.toString();
+    }
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -108,14 +124,21 @@
 
     function askModel(type) {
       const q = document.getElementById('question').value.trim();
-      if (!q) { showToast("먼저 1번 칸에 질문을 입력해 주세요!"); return; }
-      window.open(URLS[type] + encodeURIComponent(q), '_blank');
+      if (!q) {
+        showToast("먼저 1번 칸에 질문을 입력해 주세요!");
+        return;
+      }
+      const targetUrl = buildAiUrl(type, q);
+      window.open(targetUrl, '_blank');
     }
 
     async function pasteTo(id) {
       try {
         const text = await navigator.clipboard.readText();
-        if (!text) { showToast("클립보드가 비어 있어요."); return; }
+        if (!text) {
+          showToast("클립보드가 비어 있어요.");
+          return;
+        }
         document.getElementById(id).value = text;
         showToast("붙여넣기 완료!");
       } catch (e) {
@@ -124,7 +147,9 @@
     }
 
     function clearAll() {
-      ['question', 'ans-h', 'ans-he', 'ans-ne'].forEach(id => document.getElementById(id).value = '');
+      ['question', 'ans-h', 'ans-he', 'ans-ne'].forEach(id => {
+        document.getElementById(id).value = '';
+      });
       showToast("모든 입력칸을 비웠어요.");
     }
 
@@ -134,8 +159,14 @@
       const he = document.getElementById('ans-he').value.trim();
       const ne = document.getElementById('ans-ne').value.trim();
 
-      if (!q) { showToast("원래 질문(1번 칸)이 비어 있어요!"); return; }
-      if (!h && !he && !ne) { showToast("최소 1개 이상의 비서 답변을 담아주세요!"); return; }
+      if (!q) {
+        showToast("원래 질문(1번 칸)이 비어 있어요!");
+        return;
+      }
+      if (!h && !he && !ne) {
+        showToast("최소 1개 이상의 비서 답변을 담아주세요!");
+        return;
+      }
 
       const trimText = (txt, max) => txt.length > max ? txt.slice(0, max) + "...(중략)" : txt;
 
@@ -144,22 +175,23 @@
       if (he) fullPrompt += `\n[Helium 의견]\n${he}\n`;
       if (ne) fullPrompt += `\n[Neon 의견]\n${ne}\n`;
 
-      // URL 길이 제한(약 1800자) 안전 체크
-      let shortPrompt = `[질문] ${q}\n아래 의견을 교차검증해 최종 결론 내려줘.\n`
+      let shortPrompt = `[질문] ${q}\n아래 의견을 교차검증해 최종 결론을 내려줘.\n`
         + (h ? `[Hydrogen] ${trimText(h, 350)}\n` : '')
         + (he ? `[Helium] ${trimText(he, 350)}\n` : '')
         + (ne ? `[Neon] ${trimText(ne, 350)}` : '');
 
-      const targetUrl = URLS.carbon + encodeURIComponent(shortPrompt);
+      const targetUrl = buildAiUrl('carbon', shortPrompt);
 
       // 원문 전체는 클립보드에도 백업 복사
-      try { await navigator.clipboard.writeText(fullPrompt); } catch (e) {}
+      try {
+        await navigator.clipboard.writeText(fullPrompt);
+      } catch (e) {}
 
       if (targetUrl.length <= 7500) {
         window.open(targetUrl, '_blank');
       } else {
-        showToast("내용이 길어 클립보드에 전체 복사했어요! 열리는 카본 창에 붙여넣어 주세요.");
-        setTimeout(() => window.open(URLS.carbonBlank, '_blank'), 900);
+        showToast("내용이 길어 클립보드에 복사했어요! 카본 창에 붙여넣어 주세요.");
+        setTimeout(() => window.open(buildAiUrl('carbon', ''), '_blank'), 900);
       }
     }
   </script>

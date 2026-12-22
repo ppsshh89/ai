@@ -1,0 +1,74 @@
+name: 4원소 AI 단톡방 APK 자동 빌드
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "android/**"
+      - ".github/workflows/build-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: 안드로이드 APK 빌드 및 배포
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: JDK 17 설정
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Gradle 캐시 설정
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Gradle 실행 권한 부여
+        working-directory: android
+        run: chmod +x gradlew
+
+      - name: 디버그/릴리즈 APK 빌드
+        working-directory: android
+        run: ./gradlew assembleRelease assembleDebug --stacktrace
+
+      - name: APK 파일 이름 정리
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/4원소AI단톡방-latest.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/4원소AI단톡방-debug.apk
+          ls -lh dist/
+
+      - name: GitHub Actions 아티팩트 업로드
+        uses: actions/upload-artifact@v4
+        with:
+          name: 4element-ai-chat-apk
+          path: dist/*.apk
+          retention-days: 30
+
+      - name: 최신 GitHub Release 자동 갱신 (main 브랜치)
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: 4원소 AI 단톡방 최신 APK
+          body: |
+            자동 빌드된 **4원소 AI 단톡방** Android APK입니다.
+
+            - 외부 유료 API / `GEMINI_API_KEY` 미사용
+            - 지정된 삼성 브라우저 기반 구글 검색 AI 모드 4개 주소(Hydrogen → Helium → Neon → Carbon) 전용
+            - `Documents/AI단톡방_자동백업.json` 단일 파일 자동 백업 및 복원 지원
+
+            **설치 파일:** `4원소AI단톡방-latest.apk` (Android 8.0 이상)
+          files: |
+            dist/4원소AI단톡방-latest.apk
+            dist/4원소AI단톡방-debug.apk
+          draft: false
+          prerelease: false
+          make_latest: "true"

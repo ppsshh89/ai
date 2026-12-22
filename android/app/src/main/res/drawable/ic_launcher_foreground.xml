@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 4원소(H, He, Ne, C) 컬러 포인트가 담긴 채팅 버블 아이콘 -->
+    <path
+        android:fillColor="#FEE500"
+        android:pathData="M24,30 C24,25.58 27.58,22 32,22 L76,22 C80.42,22 84,25.58 84,30 L84,64 C84,68.42 80.42,72 76,72 L46,72 L30,84 L32,72 C27.58,72 24,68.42 24,64 Z" />
+    <!-- 4원소 점 (Hydrogen, Helium, Neon, Carbon) -->
+    <path
+        android:fillColor="#4DABF7"
+        android:pathData="M43,39 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+    <path
+        android:fillColor="#F59F00"
+        android:pathData="M65,39 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+    <path
+        android:fillColor="#40C057"
+        android:pathData="M43,55 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+    <path
+        android:fillColor="#FA5252"
+        android:pathData="M65,55 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+</vector>

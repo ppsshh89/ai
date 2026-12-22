@@ -1,0 +1,9 @@
+<resources>
+    <!-- 다크모드 카카오톡 단톡방 분위기 기본 테마 -->
+    <style name="Theme.FourAiChat" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:statusBarColor">#12161D</item>
+        <item name="android:navigationBarColor">#12161D</item>
+        <item name="android:windowBackground">#1B2029</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

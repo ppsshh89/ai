@@ -395,7 +395,7 @@ class WebViewExtractor(context: Context) {
                         textLength = cleaned.length,
                         // JS 스트리밍 감지 + 원문에 '검색 중' 줄이 남아있으면 아직 생성 중으로 판단
                         isStreaming = obj.optBoolean("isStreaming", false) || AnswerCleaner.isStillSearching(raw),
-                        hasFooter = AnswerCleaner.hasCompletionFooter(raw),
+                        hasFooter = obj.optBoolean("footerSeen", false) || AnswerCleaner.hasCompletionFooter(raw),
                         sources = srcList,
                         pageUrl = obj.optString("pageUrl", ""),
                         debugHint = obj.optString("debugHint", "")

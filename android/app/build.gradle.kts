@@ -11,28 +11,39 @@ android {
         applicationId = "com.ppsshh89.fourai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         vectorDrawables {
             useSupportLibrary = true
         }
     }
 
+    // 매 빌드마다 서명이 바뀌어 '앱이 설치되지 않음' 오류가 나지 않도록 고정 키스토어 사용
+    // (개인 기기 설치 및 GitHub Actions 자동 빌드용 디버그/고정 키)
+    signingConfigs {
+        create("fixedDebug") {
+            storeFile = file("fixed-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
-            // Actions 및 개인 기기 바로 설치용으로 서명 없이 릴리즈/디버그 APK 모두 쉽게 활용 가능하게 구성
+            // Actions 및 개인 기기 바로 설치용으로 동일 고정 서명 키 적용
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // GitHub Actions에서 별도 키스토어 없이 즉시 설치 가능한 APK 생성을 위해 debug 서명 적용
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("fixedDebug")
         }
         debug {
             applicationIdSuffix = ""
             isDebuggable = true
+            signingConfig = signingConfigs.getByName("fixedDebug")
         }
     }
 

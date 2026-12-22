@@ -17,6 +17,19 @@ object AnswerCleaner {
     private val FOOTER_REGEX =
         Regex("AI\\s*(대답|답변)에는\\s*오류가\\s*있을\\s*수\\s*있습니다[\\s\\S]*$")
 
+    // 구글 AI 모드 좌측 대화목록(사이드바) 오염 문구 — 포함된 줄은 100% 제거
+    private val SIDEBAR_MARKERS = listOf(
+        "옵션 더보기",
+        "대화목록 검색",
+        "새 대화목록",
+        "노트북 추가"
+    )
+
+    // 본문 끝자락의 '관련 추천 질문' 영역 헤더 줄 (단독 줄일 때만 이후를 제거)
+    private val RELATED_HEADER_REGEX = Regex(
+        "^(관련\\s*(추천\\s*)?질문|추천\\s*질문|후속\\s*질문|사람들이\\s*함께\\s*(검색|질문)한\\s*(질문|내용)|함께\\s*검색한\\s*내용|더\\s*알아보기)[:\\s]*$"
+    )
+
     // "검색 중", "검색 중…", "검색 중..." 만 있는 줄
     private val SEARCHING_LINE_REGEX = Regex("(?m)^[ \\t]*검색\\s*중[.…·\\s]*$")
 
@@ -56,9 +69,21 @@ object AnswerCleaner {
         // 4) 검색 중 문구 제거
         text = SEARCHING_LINE_REGEX.replace(text, "")
 
-        // 정리: 줄 끝 공백 제거, 연속 빈 줄 압축
-        text = text.lines()
-            .joinToString("\n") { it.trimEnd() }
+        // 5) 사이드바 히스토리 오염 문구 포함 줄 100% 제거 + 관련 추천 질문 영역 직전까지 자르기
+        val kept = mutableListOf<String>()
+        var accumulatedChars = 0
+        for (line in text.lines()) {
+            val trimmed = line.trim()
+            if (SIDEBAR_MARKERS.any { trimmed.contains(it) }) continue
+            if (accumulatedChars >= 40 && RELATED_HEADER_REGEX.matches(trimmed)) {
+                break
+            }
+            kept.add(line.trimEnd())
+            accumulatedChars += trimmed.length
+        }
+
+        // 정리: 연속 빈 줄 압축
+        text = kept.joinToString("\n")
             .replace(Regex("\\n{3,}"), "\n\n")
             .trim()
 

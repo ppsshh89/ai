@@ -232,6 +232,27 @@ fun formatKoreanTimeNow(): String {
 }
 
 /**
+ * 좌측 서랍에 표시되는 개별 채팅방(대화 세션) 데이터
+ * 사용자가 첫 질문을 입력하면 그 텍스트로 자동 제목이 생성된다.
+ */
+data class ChatSession(
+    val id: String,
+    val title: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val rounds: List<MeetingRound> = emptyList()
+)
+
+/**
+ * 첫 질문 텍스트에서 대화목록 표시용 제목을 자동 생성한다.
+ */
+fun buildSessionTitle(question: String, maxChars: Int = 28): String {
+    val clean = question.replace(Regex("\\s+"), " ").trim()
+    if (clean.isEmpty()) return "새 대화"
+    return if (clean.length <= maxChars) clean else clean.take(maxChars).trimEnd() + "…"
+}
+
+/**
  * 기본 예시 질문 목록
  */
 val SAMPLE_QUESTIONS = listOf(

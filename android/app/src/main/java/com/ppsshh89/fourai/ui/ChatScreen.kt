@@ -41,15 +41,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -57,24 +58,29 @@ import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,11 +99,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ppsshh89.fourai.data.AgentResponse
 import com.ppsshh89.fourai.data.AiElement
+import com.ppsshh89.fourai.data.ChatSession
 import com.ppsshh89.fourai.data.MeetingRound
 import com.ppsshh89.fourai.data.ResponseStatus
 import com.ppsshh89.fourai.data.SAMPLE_QUESTIONS
 import com.ppsshh89.fourai.data.SourceLink
 import com.ppsshh89.fourai.ui.theme.ChatColors
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 4원소 AI 단톡방 메인 Compose 화면
@@ -114,151 +125,170 @@ fun ChatScreen(
 
     var inputText by remember { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
-    var confirmClearDialog by remember { mutableStateOf(false) }
+    var deleteTargetSession by remember { mutableStateOf<ChatSession?>(null) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
+    val currentSession = remember(state.sessions, state.currentSessionId) {
+        state.sessions.firstOrNull { it.id == state.currentSessionId }
+    }
+
     // 새 라운드나 응답 갱신 시 가장 아래로 부드럽게 스크롤
-    LaunchedEffect(state.rounds.size, state.isRunning, state.activeStepIndex) {
+    LaunchedEffect(state.currentSessionId, state.rounds.size, state.isRunning, state.activeStepIndex) {
         if (state.rounds.isNotEmpty()) {
             listState.animateScrollToItem(state.rounds.size - 1)
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(ChatColors.RoomBackground, ChatColors.RoomBackgroundDeep)
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-    ) {
-        // 1. 상단 헤더 바
-        ChatHeaderBar(
-            hasGoogleCookie = state.hasGoogleCookie,
-            menuExpanded = menuExpanded,
-            onMenuToggle = { menuExpanded = it },
-            onLoginClick = { viewModel.openLoginSessionSheet() },
-            onWebViewClick = { viewModel.openWebViewInspector() },
-            onBackupSave = {
-                menuExpanded = false
-                viewModel.triggerManualBackup()
-            },
-            onBackupRestore = {
-                menuExpanded = false
-                viewModel.restoreFromAutoBackup()
-            },
-            onCopyAll = {
-                menuExpanded = false
-                val transcript = viewModel.buildFullTranscriptText()
-                if (transcript.isBlank()) {
-                    onShowToast("복사할 대화가 없습니다.")
-                } else {
-                    copyToClipboard(context, "4원소 AI 단톡방 대화", transcript)
-                    onShowToast("전체 대화 내용을 복사했습니다.")
-                }
-            },
-            onClearRequest = {
-                menuExpanded = false
-                confirmClearDialog = true
-            }
-        )
-
-        // 2. 진행 상태 배너 (순차 호출 중일 때만 노출)
-        if (state.isRunning) {
-            RunningStatusBanner(
-                stepIndex = state.activeStepIndex,
-                activeElement = state.activeElement,
-                message = state.statusBannerText,
-                onStop = { viewModel.stopCurrentRun() },
-                onInspect = { viewModel.openWebViewInspector("진행 중 내장 WebView 화면") }
-            )
-        } else {
-            // 조용한 백업 상태 안내 줄
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF151921))
-                    .padding(horizontal = 14.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = state.lastBackupMessage,
-                    fontSize = 11.sp,
-                    color = ChatColors.TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // 3. 카톡 스타일 대화 목록
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            if (state.rounds.isEmpty()) {
-                item(key = "welcome_card") {
-                    WelcomeGuideCard(
-                        hasGoogleCookie = state.hasGoogleCookie,
-                        onLoginClick = { viewModel.openLoginSessionSheet() },
-                        onSampleClick = { sample ->
-                            inputText = sample
-                            viewModel.submitQuestion(sample)
-                            inputText = ""
-                        }
-                    )
-                }
-            } else {
-                items(items = state.rounds, key = { it.id }) { round ->
-                    MeetingRoundSection(
-                        round = round,
-                        isGlobalRunning = state.isRunning,
-                        onRetry = { el -> viewModel.retryFromElement(round.id, el) },
-                        onEdit = { el -> viewModel.openEditModal(round.id, el) },
-                        onOpenWebView = { el, url ->
-                            viewModel.openWebViewInspector(
-                                title = "${el.displayName} 원본 검색",
-                                urlToLoad = url.ifBlank { null }
-                            )
-                        },
-                        onCopy = { el, txt ->
-                            copyToClipboard(context, el.displayName, txt)
-                            onShowToast("${el.displayName} 답변을 복사했습니다.")
-                        },
-                        onOpenExternal = { url ->
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            }.onFailure {
-                                onShowToast("링크를 열 수 없습니다.")
-                            }
-                        }
-                    )
-                }
-            }
-        }
-
-        // 4. 하단 메시지 입력창
-        ChatInputBar(
-            value = inputText,
-            isRunning = state.isRunning,
-            onValueChange = { inputText = it },
-            onSend = {
-                val q = inputText.trim()
-                if (q.isNotEmpty()) {
-                    viewModel.submitQuestion(q)
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ChatHistoryDrawerContent(
+                sessions = state.sessions,
+                currentSessionId = state.currentSessionId,
+                onNewChat = {
+                    viewModel.startNewChat()
                     inputText = ""
+                    scope.launch { drawerState.close() }
+                },
+                onSelectSession = { session ->
+                    viewModel.selectSession(session.id)
+                    scope.launch { drawerState.close() }
+                },
+                onDeleteRequest = { session ->
+                    deleteTargetSession = session
+                },
+                onCloseDrawer = {
+                    scope.launch { drawerState.close() }
+                }
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(ChatColors.RoomBackground, ChatColors.RoomBackgroundDeep)
+                    )
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            // 1. 상단 헤더 바 ([≡] + 제목 + [● 로그인됨] + [+ 새 채팅] + [⋮])
+            ChatHeaderBar(
+                subtitle = currentSession?.title ?: "API 키 없음 · 삼성 브라우저 AI 모드",
+                hasGoogleCookie = state.hasGoogleCookie,
+                canDeleteCurrent = currentSession != null,
+                menuExpanded = menuExpanded,
+                onMenuToggle = { menuExpanded = it },
+                onOpenDrawer = { scope.launch { drawerState.open() } },
+                onNewChatClick = {
+                    viewModel.startNewChat()
+                    inputText = ""
+                },
+                onLoginClick = { viewModel.openLoginSessionSheet() },
+                onWebViewClick = {
+                    menuExpanded = false
+                    viewModel.openWebViewInspector()
+                },
+                onCopyAll = {
+                    menuExpanded = false
+                    val transcript = viewModel.buildFullTranscriptText()
+                    if (transcript.isBlank()) {
+                        onShowToast("복사할 대화가 없습니다.")
+                    } else {
+                        copyToClipboard(context, "4원소 AI 단톡방 대화", transcript)
+                        onShowToast("현재 대화 내용을 복사했습니다.")
+                    }
+                },
+                onDeleteCurrentRequest = {
+                    menuExpanded = false
+                    if (currentSession != null) {
+                        deleteTargetSession = currentSession
+                    }
+                }
+            )
+
+            // 2. 진행 상태 배너 (순차 호출 중일 때만 표시 · 기존 파일 백업 안내 바 제거됨)
+            if (state.isRunning) {
+                RunningStatusBanner(
+                    stepIndex = state.activeStepIndex,
+                    activeElement = state.activeElement,
+                    message = state.statusBannerText,
+                    onStop = { viewModel.stopCurrentRun() },
+                    onInspect = { viewModel.openWebViewInspector("진행 중 내장 WebView 화면") }
+                )
+            }
+
+            // 3. 카톡 스타일 대화 목록
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (state.rounds.isEmpty()) {
+                    item(key = "welcome_card") {
+                        WelcomeGuideCard(
+                            hasGoogleCookie = state.hasGoogleCookie,
+                            onLoginClick = { viewModel.openLoginSessionSheet() },
+                            onSampleClick = { sample ->
+                                inputText = sample
+                                viewModel.submitQuestion(sample)
+                                inputText = ""
+                            }
+                        )
+                    }
                 } else {
-                    onShowToast("질문을 먼저 입력해 주세요.")
+                    items(items = state.rounds, key = { it.id }) { round ->
+                        MeetingRoundSection(
+                            round = round,
+                            isGlobalRunning = state.isRunning,
+                            onRetry = { el -> viewModel.retryFromElement(round.id, el) },
+                            onEdit = { el -> viewModel.openEditModal(round.id, el) },
+                            onOpenWebView = { el, url ->
+                                viewModel.openWebViewInspector(
+                                    title = "${el.displayName} 원본 검색",
+                                    urlToLoad = url.ifBlank { null }
+                                )
+                            },
+                            onCopy = { el, txt ->
+                                copyToClipboard(context, el.displayName, txt)
+                                onShowToast("${el.displayName} 답변을 복사했습니다.")
+                            },
+                            onOpenExternal = { url ->
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                }.onFailure {
+                                    onShowToast("링크를 열 수 없습니다.")
+                                }
+                            }
+                        )
+                    }
                 }
             }
-        )
+
+            // 4. 하단 메시지 입력창
+            ChatInputBar(
+                value = inputText,
+                isRunning = state.isRunning,
+                onValueChange = { inputText = it },
+                onSend = {
+                    val q = inputText.trim()
+                    if (q.isNotEmpty()) {
+                        viewModel.submitQuestion(q)
+                        inputText = ""
+                    } else {
+                        onShowToast("질문을 먼저 입력해 주세요.")
+                    }
+                }
+            )
+        }
     }
 
     // 5. 내장 WebView 모달 (구글 로그인/세션 확인, 캡차 직접 해결, 실시간 화면 확인)
@@ -302,15 +332,16 @@ fun ChatScreen(
         )
     }
 
-    // 7. 대화 비우기 확인 다이얼로그
-    if (confirmClearDialog) {
+    // 7. 개별 대화 삭제 확인 다이얼로그
+    val targetSession = deleteTargetSession
+    if (targetSession != null) {
         AlertDialog(
-            onDismissRequest = { confirmClearDialog = false },
+            onDismissRequest = { deleteTargetSession = null },
             containerColor = ChatColors.SurfaceCard,
-            title = { Text("대화 비우기", color = ChatColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text("대화 삭제", color = ChatColors.TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "현재 저장된 모든 대화 내역을 비울까요?\n(필요하면 먼저 메뉴에서 백업 JSON 저장을 실행하세요.)",
+                    "\"${targetSession.title}\" 대화를 삭제할까요?\n삭제한 대화는 복구할 수 없습니다.",
                     color = ChatColors.TextSecondary,
                     fontSize = 14.sp
                 )
@@ -318,16 +349,16 @@ fun ChatScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        confirmClearDialog = false
-                        viewModel.clearAllChats()
+                        deleteTargetSession = null
+                        viewModel.deleteSession(targetSession.id)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ChatColors.Carbon)
                 ) {
-                    Text("비우기", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("삭제", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClearDialog = false }) {
+                TextButton(onClick = { deleteTargetSession = null }) {
                     Text("취소", color = ChatColors.TextSecondary)
                 }
             }
@@ -335,17 +366,209 @@ fun ChatScreen(
     }
 }
 
+/**
+ * 제미나이 스타일 좌측 슬라이드 서랍 (새 채팅 + 최근 대화 목록 + 개별 삭제)
+ */
+@Composable
+private fun ChatHistoryDrawerContent(
+    sessions: List<ChatSession>,
+    currentSessionId: String?,
+    onNewChat: () -> Unit,
+    onSelectSession: (ChatSession) -> Unit,
+    onDeleteRequest: (ChatSession) -> Unit,
+    onCloseDrawer: () -> Unit
+) {
+    ModalDrawerSheet(
+        drawerContainerColor = Color(0xFF131720),
+        drawerContentColor = ChatColors.TextPrimary,
+        modifier = Modifier
+            .width(296.dp)
+            .fillMaxHeight()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            // 서랍 헤더
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "4원소 AI 단톡방",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = ChatColors.TextPrimary
+                    )
+                    Text(
+                        text = "H → He → Ne → C 순차 릴레이",
+                        fontSize = 11.sp,
+                        color = ChatColors.TextMuted
+                    )
+                }
+                IconButton(onClick = onCloseDrawer, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "메뉴 닫기",
+                        tint = ChatColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // 최상단 [+ 새 채팅] 버튼
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0x26FEE500),
+                border = BorderStroke(1.dp, Color(0x66FEE500)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onNewChat() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        tint = ChatColors.MyBubble,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "새 채팅",
+                        color = Color(0xFFFFF3A1),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Text(
+                text = "최근 대화 목록",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = ChatColors.TextMuted,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+
+            // 중단 스크롤 대화 목록
+            if (sessions.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "아직 저장된 대화가 없습니다.\n질문을 입력하면 이곳에 자동으로 추가됩니다.",
+                        color = ChatColors.TextMuted,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
+                    items(items = sessions, key = { it.id }) { session ->
+                        val selected = session.id == currentSessionId
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selected) Color(0xFF232B3A) else Color.Transparent,
+                            border = if (selected) BorderStroke(1.dp, Color(0x444DABF7)) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectSession(session) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ChatBubbleOutline,
+                                    contentDescription = null,
+                                    tint = if (selected) ChatColors.Hydrogen else ChatColors.TextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = session.title,
+                                        color = if (selected) ChatColors.TextPrimary else Color(0xFFCED4DA),
+                                        fontSize = 13.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${formatSessionDate(session.updatedAt)} · 질문 ${session.rounds.size}개",
+                                        color = ChatColors.TextMuted,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteRequest(session) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = "대화 삭제",
+                                        tint = ChatColors.TextMuted,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = ChatColors.BorderSubtle, thickness = 1.dp)
+            Text(
+                text = "대화 내역은 앱 내부에 자동 저장됩니다.",
+                color = ChatColors.TextMuted,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+            )
+        }
+    }
+}
+
+private fun formatSessionDate(timestamp: Long): String {
+    return runCatching {
+        SimpleDateFormat("M월 d일 a h:mm", Locale.KOREAN).format(Date(timestamp))
+    }.getOrDefault("")
+}
+
 @Composable
 private fun ChatHeaderBar(
+    subtitle: String,
     hasGoogleCookie: Boolean,
+    canDeleteCurrent: Boolean,
     menuExpanded: Boolean,
     onMenuToggle: (Boolean) -> Unit,
+    onOpenDrawer: () -> Unit,
+    onNewChatClick: () -> Unit,
     onLoginClick: () -> Unit,
     onWebViewClick: () -> Unit,
-    onBackupSave: () -> Unit,
-    onBackupRestore: () -> Unit,
     onCopyAll: () -> Unit,
-    onClearRequest: () -> Unit
+    onDeleteCurrentRequest: () -> Unit
 ) {
     Surface(
         color = ChatColors.ChromeBackground,
@@ -355,37 +578,45 @@ private fun ChatHeaderBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // 좌측 [≡] 대화목록 서랍 열기 버튼
+                IconButton(
+                    onClick = onOpenDrawer,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Menu,
+                        contentDescription = "대화목록 열기",
+                        tint = ChatColors.TextPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "4원소 AI 단톡방",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = ChatColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "5",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = ChatColors.TextMuted
-                        )
-                    }
                     Text(
-                        text = "API 키 없음 · 삼성 브라우저 AI 모드 연동",
-                        fontSize = 11.sp,
+                        text = "4원소 AI 단톡방",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = ChatColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 10.sp,
                         color = ChatColors.TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // [구글 로그인] 버튼 + 로그인 배지 (SID 또는 SSID 쿠키가 실제로 확인될 때만 초록색)
+                Spacer(modifier = Modifier.width(4.dp))
+
+                // [구글 로그인] 버튼 + 로그인 배지 (기존 로직 그대로: SID/SSID 확인 시 초록색)
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = Color(0xFF212733),
@@ -395,45 +626,55 @@ private fun ChatHeaderBar(
                     ),
                     modifier = Modifier.clickable { onLoginClick() }
                 ) {
+                    Text(
+                        text = if (hasGoogleCookie) "● 로그인됨" else "● 구글 로그인",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (hasGoogleCookie) ChatColors.Neon else ChatColors.Helium,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(5.dp))
+
+                // 우측 [+ 새 채팅] 빠른 버튼
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0x22FEE500),
+                    border = BorderStroke(1.dp, Color(0x66FEE500)),
+                    modifier = Modifier.clickable { onNewChatClick() }
+                ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "새 채팅",
+                            tint = ChatColors.MyBubble,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
                         Text(
-                            text = if (hasGoogleCookie) "● 로그인됨" else "● 구글 로그인",
-                            fontSize = 11.sp,
+                            text = "새 채팅",
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (hasGoogleCookie) ChatColors.Neon else ChatColors.Helium
+                            color = Color(0xFFFFF3A1)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
-
-                // 내장 WebView 실시간 열기
-                IconButton(
-                    onClick = onWebViewClick,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Language,
-                        contentDescription = "내장 웹뷰 보기",
-                        tint = ChatColors.TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                // 백업 및 관리 메뉴
+                // 보조 관리 메뉴 (외부 파일 백업/복원 제거됨)
                 Box {
                     IconButton(
                         onClick = { onMenuToggle(true) },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.MoreVert,
                             contentDescription = "더보기 메뉴",
                             tint = ChatColors.TextSecondary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
@@ -443,25 +684,22 @@ private fun ChatHeaderBar(
                         modifier = Modifier.background(ChatColors.SurfaceCard)
                     ) {
                         DropdownMenuItem(
-                            text = { Text("자동백업 지금 저장 (Documents)", color = ChatColors.TextPrimary, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Filled.Save, null, tint = ChatColors.Hydrogen) },
-                            onClick = onBackupSave
+                            text = { Text("내장 웹뷰 보기", color = ChatColors.TextPrimary, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Filled.Language, null, tint = ChatColors.Hydrogen) },
+                            onClick = onWebViewClick
                         )
                         DropdownMenuItem(
-                            text = { Text("백업 JSON 복원", color = ChatColors.TextPrimary, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Filled.Restore, null, tint = ChatColors.Neon) },
-                            onClick = onBackupRestore
-                        )
-                        DropdownMenuItem(
-                            text = { Text("전체 대화 복사", color = ChatColors.TextPrimary, fontSize = 13.sp) },
+                            text = { Text("현재 대화 복사", color = ChatColors.TextPrimary, fontSize = 13.sp) },
                             leadingIcon = { Icon(Icons.Filled.ContentCopy, null, tint = ChatColors.Helium) },
                             onClick = onCopyAll
                         )
-                        DropdownMenuItem(
-                            text = { Text("대화 비우기", color = ChatColors.Carbon, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = ChatColors.Carbon) },
-                            onClick = onClearRequest
-                        )
+                        if (canDeleteCurrent) {
+                            DropdownMenuItem(
+                                text = { Text("현재 대화 삭제", color = ChatColors.Carbon, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = ChatColors.Carbon) },
+                                onClick = onDeleteCurrentRequest
+                            )
+                        }
                     }
                 }
             }

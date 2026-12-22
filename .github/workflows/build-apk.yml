@@ -63,7 +63,8 @@ jobs:
 
             - 외부 유료 API / `GEMINI_API_KEY` 미사용
             - 지정된 삼성 브라우저 기반 구글 검색 AI 모드 4개 주소(Hydrogen → Helium → Neon → Carbon) 전용
-            - `Documents/AI단톡방_자동백업.json` 단일 파일 자동 백업 및 복원 지원
+            - 사이드바 오염 텍스트 차단 + 제미나이 스타일 좌측 대화목록·새 채팅 UI
+            - 고정 서명 키 적용 (향후 업데이트 시 앱 삭제 없이 덮어쓰기 설치 가능)
 
             **설치 파일:** `4원소AI단톡방-latest.apk` (Android 8.0 이상)
           files: |

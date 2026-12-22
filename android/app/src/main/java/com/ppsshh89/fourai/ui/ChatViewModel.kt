@@ -1,16 +1,17 @@
 package com.ppsshh89.fourai.ui
 
 import android.app.Application
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ppsshh89.fourai.data.AgentResponse
 import com.ppsshh89.fourai.data.AiElement
 import com.ppsshh89.fourai.data.AuthPromptState
-import com.ppsshh89.fourai.data.BackupManager
+import com.ppsshh89.fourai.data.ChatHistoryStore
+import com.ppsshh89.fourai.data.ChatSession
 import com.ppsshh89.fourai.data.MeetingRound
 import com.ppsshh89.fourai.data.ResponseStatus
 import com.ppsshh89.fourai.data.SearchUrlBuilder
+import com.ppsshh89.fourai.data.buildSessionTitle
 import com.ppsshh89.fourai.data.formatKoreanTimeNow
 import com.ppsshh89.fourai.web.WebViewExtractor
 import kotlinx.coroutines.CompletableDeferred
@@ -25,14 +26,15 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
 /**
  * 단톡방 화면 전체 UI 상태
  */
 data class ChatUiState(
-    val rounds: List<MeetingRound> = emptyList(),
+    val sessions: List<ChatSession> = emptyList(),
+    val currentSessionId: String? = null, // null이면 새 채팅 화면
+    val rounds: List<MeetingRound> = emptyList(), // 현재 열린 대화방의 회의 목록
     val isRunning: Boolean = false,
     val activeElement: AiElement? = null,
     val activeStepIndex: Int = 0, // 1..4
@@ -42,28 +44,25 @@ data class ChatUiState(
     val webViewSheetTitle: String = "내장 웹 브라우저",
     val authPrompt: AuthPromptState? = null,
     val hasGoogleCookie: Boolean = false, // SID 또는 SSID 쿠키가 실제로 확인된 경우에만 true
-    val lastBackupMessage: String = "Documents/${BackupManager.BACKUP_FILE_NAME} 자동 백업 대기",
     val editingTarget: Pair<String, AiElement>? = null // (roundId, element) 수동 편집 모달
 )
 
 /**
- * 1회성 UI 이벤트 (토스트/파일 선택기 열기 등)
+ * 1회성 UI 이벤트 (토스트)
  */
 sealed class ChatUiEvent {
     data class Toast(val message: String) : ChatUiEvent()
-    object OpenBackupFilePicker : ChatUiEvent()
 }
 
 /**
  * 4원소 AI 단톡방 4단계 순차 릴레이 파이프라인 ViewModel
  *
  * 1/4 Hydrogen(초안·후보 탐색) → 2/4 Helium(검토·보완) → 3/4 Neon(팩트체크·약점 비판) → 4/4 Carbon(종합·최종 결론)
- * 앞 모델의 '정제된 답변'을 다음 모델의 질문(q)에 포함해 반드시 1개씩 순차 로드한다.
- * (구글 AI 모드 '대화목록'에도 4번의 검색 세션이 모두 기록된다)
+ * 앱 내부 다중 대화 세션 저장소(ChatHistoryStore)로 좌측 서랍 대화목록과 새 채팅을 관리한다.
  */
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val backupManager = BackupManager(application)
+    private val historyStore = ChatHistoryStore(application)
     val webExtractor = WebViewExtractor(application)
 
     private val _uiState = MutableStateFlow(ChatUiState())
@@ -77,28 +76,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         // 앱이 강제 종료되어 '로딩/수신 중'으로 저장된 단계는 재시도 가능한 상태로 정리
-        val loaded = backupManager.loadInternal().map { round ->
-            round.copy(
-                responses = round.responses.mapValues { (_, res) ->
-                    if (res.status == ResponseStatus.LOADING || res.status == ResponseStatus.STREAMING) {
-                        res.copy(
-                            status = ResponseStatus.SKIPPED,
-                            errorHint = "이전 실행이 중단되었습니다. [여기서부터 재시도]로 이어가세요."
-                        )
-                    } else res
+        val loadedSessions = historyStore.loadSessions().map { session ->
+            session.copy(
+                rounds = session.rounds.map { round ->
+                    round.copy(
+                        responses = round.responses.mapValues { (_, res) ->
+                            if (res.status == ResponseStatus.LOADING || res.status == ResponseStatus.STREAMING) {
+                                res.copy(
+                                    status = ResponseStatus.SKIPPED,
+                                    errorHint = "이전 실행이 중단되었습니다. [여기서부터 재시도]로 이어가세요."
+                                )
+                            } else res
+                        }
+                    )
                 }
             )
         }
+        val lastId = historyStore.getLastSessionId()
+        val activeSession = loadedSessions.firstOrNull { it.id == lastId }
         val hasCookie = webExtractor.refreshGoogleCookieStatus()
+
         _uiState.update {
             it.copy(
-                rounds = loaded,
-                hasGoogleCookie = hasCookie,
-                lastBackupMessage = if (loaded.isNotEmpty()) {
-                    "로컬 기록 ${loaded.size}건 로드됨 · 자동 백업 연동"
-                } else {
-                    "자동 백업 대상: Documents/${BackupManager.BACKUP_FILE_NAME}"
-                }
+                sessions = loadedSessions,
+                currentSessionId = activeSession?.id,
+                rounds = activeSession?.rounds.orEmpty(),
+                hasGoogleCookie = hasCookie
             )
         }
 
@@ -111,7 +114,83 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 새 질문을 단톡방에 등록하고 4단계 릴레이를 시작한다.
+     * [새 채팅] 현재 화면을 비우고 새로운 4원소 회의를 시작할 준비를 한다.
+     */
+    fun startNewChat() {
+        if (_uiState.value.isRunning) {
+            stopCurrentRun(showToast = false)
+        }
+        _uiState.update {
+            it.copy(
+                currentSessionId = null,
+                rounds = emptyList(),
+                editingTarget = null
+            )
+        }
+        historyStore.setLastSessionId(null)
+    }
+
+    /**
+     * 좌측 대화목록에서 특정 채팅방을 선택해 즉시 전환한다.
+     */
+    fun selectSession(sessionId: String) {
+        if (_uiState.value.currentSessionId == sessionId) return
+        val target = _uiState.value.sessions.firstOrNull { it.id == sessionId } ?: return
+        if (_uiState.value.isRunning) {
+            stopCurrentRun(showToast = false)
+        }
+        _uiState.update {
+            it.copy(
+                currentSessionId = target.id,
+                rounds = target.rounds,
+                editingTarget = null
+            )
+        }
+        historyStore.setLastSessionId(target.id)
+    }
+
+    /**
+     * 좌측 대화목록에서 개별 대화방을 삭제한다.
+     */
+    fun deleteSession(sessionId: String) {
+        val wasCurrent = _uiState.value.currentSessionId == sessionId
+        if (wasCurrent && _uiState.value.isRunning) {
+            stopCurrentRun(showToast = false)
+        }
+        _uiState.update { state ->
+            val remaining = state.sessions.filterNot { it.id == sessionId }
+            if (wasCurrent) {
+                state.copy(
+                    sessions = remaining,
+                    currentSessionId = null,
+                    rounds = emptyList(),
+                    editingTarget = null
+                )
+            } else {
+                state.copy(sessions = remaining)
+            }
+        }
+        if (wasCurrent) {
+            historyStore.setLastSessionId(null)
+        }
+        persistSessionsAsync()
+        emitToast("대화를 삭제했습니다.")
+    }
+
+    /**
+     * 현재 열린 대화방을 삭제한다. (열린 방이 없으면 안내만 표시)
+     */
+    fun deleteCurrentSession() {
+        val curId = _uiState.value.currentSessionId
+        if (curId == null) {
+            emitToast("삭제할 대화가 없습니다.")
+            return
+        }
+        deleteSession(curId)
+    }
+
+    /**
+     * 새 질문을 현재 채팅방(없으면 새 채팅방 자동 생성)에 등록하고 4단계 릴레이를 시작한다.
      */
     fun submitQuestion(rawQuestion: String) {
         val question = rawQuestion.trim()
@@ -124,26 +203,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val now = System.currentTimeMillis()
         val round = MeetingRound(
-            id = "r_${System.currentTimeMillis()}_${Random.nextInt(100, 999)}",
+            id = "r_${now}_${Random.nextInt(100, 999)}",
             question = question,
             createdAt = formatKoreanTimeNow(),
             responses = AiElement.ALL_ORDERED.associateWith { AgentResponse(status = ResponseStatus.PENDING) }
         )
 
+        var targetSessionId = ""
         _uiState.update { state ->
+            val curId = state.currentSessionId
+            val existing = if (curId != null) state.sessions.firstOrNull { it.id == curId } else null
+
+            val updatedSession = if (existing != null) {
+                existing.copy(
+                    updatedAt = now,
+                    rounds = existing.rounds + round
+                )
+            } else {
+                ChatSession(
+                    id = "s_${now}_${Random.nextInt(100, 999)}",
+                    title = buildSessionTitle(question),
+                    createdAt = now,
+                    updatedAt = now,
+                    rounds = listOf(round)
+                )
+            }
+            targetSessionId = updatedSession.id
+
+            val nextSessions = (listOf(updatedSession) + state.sessions.filterNot { it.id == updatedSession.id })
+                .sortedByDescending { it.updatedAt }
+
             state.copy(
-                rounds = state.rounds + round,
+                sessions = nextSessions,
+                currentSessionId = updatedSession.id,
+                rounds = updatedSession.rounds,
                 isRunning = true,
                 activeElement = AiElement.HYDROGEN,
                 activeStepIndex = 1,
                 statusBannerText = bannerText(AiElement.HYDROGEN, "준비 중…")
             )
         }
-        persistInternalOnly()
+        historyStore.setLastSessionId(targetSessionId)
+        persistSessionsAsync()
 
         activeRunJob = viewModelScope.launch {
-            runRelay(round.id, AiElement.ALL_ORDERED)
+            runRelay(targetSessionId, round.id, AiElement.ALL_ORDERED)
         }
     }
 
@@ -156,8 +262,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             emitToast("현재 진행 중인 작업이 끝난 뒤 재시도해 주세요.")
             return
         }
+        val sessionId = _uiState.value.currentSessionId ?: return
+        val round = findRound(sessionId, roundId) ?: return
+
         // 선택 단계 이전 답변이 비어 있으면 릴레이 문맥이 없으므로 가장 앞의 빈 단계부터 시작
-        val round = findRound(roundId) ?: return
         val firstGap = AiElement.ALL_ORDERED
             .takeWhile { it != element }
             .firstOrNull { round.responses[it]?.text.isNullOrBlank() }
@@ -168,52 +276,58 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // 재실행 대상 단계 초기화
+        mutateRound(sessionId, roundId) { r ->
+            val newMap = r.responses.toMutableMap()
+            finalSequence.forEach { el -> newMap[el] = AgentResponse(status = ResponseStatus.PENDING) }
+            r.copy(responses = newMap)
+        }
+        val first = finalSequence.first()
         _uiState.update { state ->
-            val updated = state.rounds.map { r ->
-                if (r.id != roundId) r else {
-                    val newMap = r.responses.toMutableMap()
-                    finalSequence.forEach { el -> newMap[el] = AgentResponse(status = ResponseStatus.PENDING) }
-                    r.copy(responses = newMap)
-                }
-            }
-            val first = finalSequence.first()
             state.copy(
-                rounds = updated,
                 isRunning = true,
                 activeElement = first,
                 activeStepIndex = AiElement.ALL_ORDERED.indexOf(first) + 1,
                 statusBannerText = bannerText(first, "재시도 준비 중…")
             )
         }
-        persistInternalOnly()
+        persistSessionsAsync()
 
         activeRunJob = viewModelScope.launch {
-            runRelay(roundId, finalSequence)
+            runRelay(sessionId, roundId, finalSequence)
         }
     }
 
     /**
      * 현재 진행 중인 순차 호출을 중지한다.
      */
-    fun stopCurrentRun() {
+    fun stopCurrentRun(showToast: Boolean = true) {
         activeRunJob?.cancel()
         activeRunJob = null
         authResumeSignal?.complete(false)
         authResumeSignal = null
         _uiState.update { state ->
-            val updated = state.rounds.map { round ->
-                val mapped = round.responses.mapValues { (_, res) ->
-                    if (res.status == ResponseStatus.LOADING || res.status == ResponseStatus.STREAMING) {
-                        res.copy(
-                            status = ResponseStatus.SKIPPED,
-                            errorHint = "사용자에 의해 중지됨. [여기서부터 재시도]로 이어갈 수 있습니다."
-                        )
-                    } else res
-                }
-                round.copy(responses = mapped)
+            val updatedSessions = state.sessions.map { session ->
+                session.copy(
+                    rounds = session.rounds.map { round ->
+                        val mapped = round.responses.mapValues { (_, res) ->
+                            if (res.status == ResponseStatus.LOADING || res.status == ResponseStatus.STREAMING) {
+                                res.copy(
+                                    status = ResponseStatus.SKIPPED,
+                                    errorHint = "사용자에 의해 중지됨. [여기서부터 재시도]로 이어갈 수 있습니다."
+                                )
+                            } else res
+                        }
+                        round.copy(responses = mapped)
+                    }
+                )
             }
+            val currentRounds = updatedSessions
+                .firstOrNull { it.id == state.currentSessionId }
+                ?.rounds
+                .orEmpty()
             state.copy(
-                rounds = updated,
+                sessions = updatedSessions,
+                rounds = currentRounds,
                 isRunning = false,
                 activeElement = null,
                 activeStepIndex = 0,
@@ -221,8 +335,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 authPrompt = null
             )
         }
-        persistAutoBackupAsync()
-        emitToast("진행 중인 회의를 중지했습니다.")
+        persistSessionsAsync()
+        if (showToast) {
+            emitToast("진행 중인 회의를 중지했습니다.")
+        }
     }
 
     /**
@@ -237,13 +353,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * 핵심 릴레이 루프: Hydrogen → Helium → Neon → Carbon 순서로 1개씩 로드한다.
      * 앞 단계의 정제된 답변을 매번 다시 모아 다음 단계 질문(q)에 포함시킨다.
-     * 중간 단계가 실패하면 즉시 중단하고, 실패한 말풍선의 [여기서부터 재시도]로 이어갈 수 있다.
      */
-    private suspend fun runRelay(roundId: String, sequence: List<AiElement>) {
+    private suspend fun runRelay(sessionId: String, roundId: String, sequence: List<AiElement>) {
         var haltedAt: AiElement? = null
         try {
             loop@ for ((idx, element) in sequence.withIndex()) {
-                val round = findRound(roundId) ?: break@loop
+                val round = findRound(sessionId, roundId) ?: break@loop
 
                 // 앞 단계에서 정제되어 저장된 답변을 모두 수집 (릴레이 문맥)
                 val collected = AiElement.ALL_ORDERED
@@ -268,7 +383,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     delay(Random.nextLong(1800L, 2800L))
                 }
 
-                updateResponse(roundId, element) {
+                updateResponse(sessionId, roundId, element) {
                     it.copy(status = ResponseStatus.LOADING, sourceUrl = targetUrl, errorHint = "")
                 }
 
@@ -292,7 +407,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 state.copy(statusBannerText = bannerText(element, detail))
                             }
                             if (detail.contains("스트리밍")) {
-                                updateResponse(roundId, element) { old ->
+                                updateResponse(sessionId, roundId, element) { old ->
                                     if (old.status == ResponseStatus.LOADING) {
                                         old.copy(status = ResponseStatus.STREAMING)
                                     } else old
@@ -303,7 +418,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
                     when (result) {
                         is WebViewExtractor.FetchResult.Success -> {
-                            updateResponse(roundId, element) {
+                            updateResponse(sessionId, roundId, element) {
                                 AgentResponse(
                                     text = result.text,
                                     status = ResponseStatus.COMPLETED,
@@ -312,7 +427,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     sources = result.sources
                                 )
                             }
-                            persistInternalOnly()
+                            persistSessionsAsync()
                             finished = true
                         }
                         is WebViewExtractor.FetchResult.AuthRequired -> {
@@ -339,26 +454,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             val shouldRetry = deferred.await()
                             authResumeSignal = null
                             if (!shouldRetry) {
-                                updateResponse(roundId, element) {
+                                updateResponse(sessionId, roundId, element) {
                                     it.copy(
                                         status = ResponseStatus.SKIPPED,
                                         errorHint = "보안 확인/로그인을 건너뛰었습니다. [여기서부터 재시도]로 이어갈 수 있습니다."
                                     )
                                 }
-                                persistInternalOnly()
+                                persistSessionsAsync()
                                 haltedAt = element
                                 finished = true
                             }
                         }
                         is WebViewExtractor.FetchResult.Failure -> {
-                            updateResponse(roundId, element) {
+                            updateResponse(sessionId, roundId, element) {
                                 it.copy(
                                     status = ResponseStatus.FAILED,
                                     sourceUrl = targetUrl,
                                     errorHint = result.reason
                                 )
                             }
-                            persistInternalOnly()
+                            persistSessionsAsync()
                             haltedAt = element
                             finished = true
                         }
@@ -377,14 +492,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     statusBannerText = ""
                 )
             }
-            persistAutoBackupAsync()
+            persistSessionsAsync()
 
             val halted = haltedAt
             if (halted != null) {
                 val step = AiElement.ALL_ORDERED.indexOf(halted) + 1
                 emitToast("$step/4 ${halted.displayName.substringBefore(" ·")} 단계에서 중단되었습니다. 말풍선의 [여기서부터 재시도]를 눌러 이어가세요.")
             } else {
-                emitToast("4단계 릴레이가 완료되어 자동 백업했습니다.")
+                emitToast("4단계 릴레이가 완료되었습니다.")
             }
         } catch (_: kotlinx.coroutines.CancellationException) {
             // stopCurrentRun에서 상태 정리 처리
@@ -459,7 +574,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun captureCurrentWebViewToElement(roundId: String, element: AiElement) {
         viewModelScope.launch {
-            val round = findRound(roundId) ?: return@launch
+            val sessionId = _uiState.value.currentSessionId ?: return@launch
+            val round = findRound(sessionId, roundId) ?: return@launch
             val collected = AiElement.ALL_ORDERED
                 .takeWhile { it != element }
                 .mapNotNull { prev ->
@@ -473,7 +589,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 emitToast("현재 화면에서 충분한 답변 텍스트를 찾지 못했습니다. 페이지가 다 뜬 뒤 다시 눌러주세요.")
                 return@launch
             }
-            updateResponse(roundId, element) { old ->
+            updateResponse(sessionId, roundId, element) { old ->
                 old.copy(
                     text = snap.text,
                     status = ResponseStatus.COMPLETED,
@@ -482,7 +598,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     sources = snap.sources
                 )
             }
-            persistAutoBackupAsync()
+            persistSessionsAsync()
             _uiState.update { it.copy(showWebViewSheet = false, isLoginSheet = false, authPrompt = null) }
             emitToast("${element.displayName} 말풍선에 현재 화면 텍스트를 담았습니다.")
         }
@@ -504,8 +620,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveManualAnswer(roundId: String, element: AiElement, newText: String) {
+        val sessionId = _uiState.value.currentSessionId ?: return
         val cleaned = newText.trim()
-        updateResponse(roundId, element) { old ->
+        updateResponse(sessionId, roundId, element) { old ->
             old.copy(
                 text = cleaned,
                 status = if (cleaned.isNotEmpty()) ResponseStatus.COMPLETED else ResponseStatus.PENDING,
@@ -514,70 +631,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         _uiState.update { it.copy(editingTarget = null) }
-        persistAutoBackupAsync()
+        persistSessionsAsync()
         emitToast("${element.displayName} 말풍선을 저장했습니다.")
     }
 
     /**
-     * Documents/AI단톡방_자동백업.json 수동/자동 백업 실행
-     */
-    fun triggerManualBackup() {
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                backupManager.saveAutoBackup(_uiState.value.rounds)
-            }
-            _uiState.update { it.copy(lastBackupMessage = res.message) }
-            emitToast(res.message)
-        }
-    }
-
-    /**
-     * Documents/AI단톡방_자동백업.json 에서 복원 시도
-     */
-    fun restoreFromAutoBackup() {
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                backupManager.restoreFromDocuments()
-            }
-            if (res.success) {
-                _uiState.update {
-                    it.copy(
-                        rounds = res.rounds,
-                        lastBackupMessage = res.message
-                    )
-                }
-                emitToast(res.message)
-            } else {
-                emitToast(res.message)
-                if (res.needsFilePicker) {
-                    _events.tryEmit(ChatUiEvent.OpenBackupFilePicker)
-                }
-            }
-        }
-    }
-
-    /**
-     * 파일 선택기로 고른 백업 JSON URI에서 복원
-     */
-    fun restoreFromPickedUri(uri: Uri) {
-        viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                backupManager.restoreFromUri(uri)
-            }
-            if (res.success) {
-                _uiState.update {
-                    it.copy(
-                        rounds = res.rounds,
-                        lastBackupMessage = res.message
-                    )
-                }
-            }
-            emitToast(res.message)
-        }
-    }
-
-    /**
-     * 전체 대화 텍스트를 내보내기/복사용 문자열로 생성
+     * 현재 채팅방 전체 대화 텍스트를 복사용 문자열로 생성
      */
     fun buildFullTranscriptText(): String {
         val rounds = _uiState.value.rounds
@@ -599,53 +658,60 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         return sb.toString().trim()
     }
 
-    /**
-     * 대화 비우기
-     */
-    fun clearAllChats() {
-        if (_uiState.value.isRunning) {
-            stopCurrentRun()
-        }
-        _uiState.update { it.copy(rounds = emptyList()) }
-        persistAutoBackupAsync()
-        emitToast("대화 내용을 비웠습니다.")
-    }
-
-    private fun findRound(roundId: String): MeetingRound? =
-        _uiState.value.rounds.firstOrNull { it.id == roundId }
+    private fun findRound(sessionId: String, roundId: String): MeetingRound? =
+        _uiState.value.sessions
+            .firstOrNull { it.id == sessionId }
+            ?.rounds
+            ?.firstOrNull { it.id == roundId }
 
     private fun updateResponse(
+        sessionId: String,
         roundId: String,
         element: AiElement,
         transform: (AgentResponse) -> AgentResponse
     ) {
+        mutateRound(sessionId, roundId) { round ->
+            val current = round.responses[element] ?: AgentResponse()
+            val newMap = round.responses.toMutableMap()
+            newMap[element] = transform(current)
+            round.copy(responses = newMap)
+        }
+    }
+
+    private fun mutateRound(
+        sessionId: String,
+        roundId: String,
+        transform: (MeetingRound) -> MeetingRound
+    ) {
+        val now = System.currentTimeMillis()
         _uiState.update { state ->
-            val updated = state.rounds.map { round ->
-                if (round.id != roundId) {
-                    round
+            val updatedSessions = state.sessions.map { session ->
+                if (session.id != sessionId) {
+                    session
                 } else {
-                    val current = round.responses[element] ?: AgentResponse()
-                    val newMap = round.responses.toMutableMap()
-                    newMap[element] = transform(current)
-                    round.copy(responses = newMap)
+                    val updatedRounds = session.rounds.map { r ->
+                        if (r.id == roundId) transform(r) else r
+                    }
+                    session.copy(rounds = updatedRounds, updatedAt = now)
                 }
-            }
-            state.copy(rounds = updated)
+            }.sortedByDescending { it.updatedAt }
+
+            val activeRounds = updatedSessions
+                .firstOrNull { it.id == state.currentSessionId }
+                ?.rounds
+                .orEmpty()
+
+            state.copy(
+                sessions = updatedSessions,
+                rounds = activeRounds
+            )
         }
     }
 
-    private fun persistInternalOnly() {
-        val snapshot = _uiState.value.rounds
+    private fun persistSessionsAsync() {
+        val snapshot = _uiState.value.sessions
         viewModelScope.launch(Dispatchers.IO) {
-            backupManager.saveInternal(snapshot)
-        }
-    }
-
-    private fun persistAutoBackupAsync() {
-        val snapshot = _uiState.value.rounds
-        viewModelScope.launch(Dispatchers.IO) {
-            val res = backupManager.saveAutoBackup(snapshot)
-            _uiState.update { it.copy(lastBackupMessage = res.message) }
+            historyStore.saveSessions(snapshot)
         }
     }
 

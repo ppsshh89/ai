@@ -90,10 +90,12 @@ object ExtractionScript {
             const isStreaming = hasStopButton || hasBusyMarker || hasGeneratingText;
 
             // 노이즈 요소 판별용 헬퍼
+            // 사이드바(대화목록 드로어)·네비게이션·헤더·푸터·메뉴·버튼·숨김 요소는 본문 추출에서 통째로 제외
             const EXCLUDE_SELECTOR = [
               'script', 'style', 'noscript', 'svg', 'canvas', 'iframe',
-              'header', 'footer', 'nav', 'form[role="search"]',
+              'nav', 'aside', 'header', 'footer', 'form[role="search"]',
               '[role="navigation"]', '[role="dialog"]', '[role="menu"]', '[role="listbox"]',
+              '[aria-hidden="true"]', 'button', '[role="button"]',
               '[data-text-ad]', '.uEierd',
               '[aria-label*="광고"]', '[aria-label*="Sponsored"]',
               '[aria-label*="좋아요"]', '[aria-label*="싫어요"]',
@@ -101,12 +103,54 @@ object ExtractionScript {
               '[aria-label*="복사"]'
             ].join(',');
 
+            // 후보 컨테이너 자신이 이미 사이드바/메뉴 영역 안쪽에 있으면 후보에서 제외
+            const SIDEBAR_ANCESTOR_SELECTOR =
+              'aside, nav, header, footer, [role="navigation"], [role="dialog"], [role="menu"]';
+
+            // 구글 AI 모드 좌측 '대화목록 히스토리 드로어' 식별 문구
+            const SIDEBAR_MARKERS = ['옵션 더보기', '대화목록 검색', '새 대화목록', '노트북 추가'];
+
+            function hasSidebarMarker(t) {
+              if (!t) return false;
+              for (let i = 0; i < SIDEBAR_MARKERS.length; i++) {
+                if (t.indexOf(SIDEBAR_MARKERS[i]) !== -1) return true;
+              }
+              return false;
+            }
+
+            function markerText(n) {
+              return (n.textContent || '') + ' ' + (n.getAttribute('aria-label') || '');
+            }
+
+            // 사이드바 마커가 들어 있는 최소 요소를 찾아, 짧은 '행(row)' 단위로 위로 올라가며 통째로 제거
+            function pruneSidebarBlocks(clone) {
+              const all = Array.prototype.slice.call(clone.querySelectorAll('*'));
+              const leaves = all.filter(function(n) {
+                if (!hasSidebarMarker(markerText(n))) return false;
+                for (let c = n.firstElementChild; c; c = c.nextElementSibling) {
+                  if (hasSidebarMarker(markerText(c))) return false;
+                }
+                // 마커가 우연히 긴 답변 문단에 들어 있는 경우는 건드리지 않고 줄 단위 필터에 맡김
+                return (n.textContent || '').length < 200;
+              });
+              leaves.forEach(function(leaf) {
+                if (leaf === clone || !clone.contains(leaf)) return;
+                let target = leaf;
+                while (target.parentElement && target.parentElement !== clone) {
+                  const p = target.parentElement;
+                  if ((p.textContent || '').length > 90) break;
+                  target = p;
+                }
+                if (target !== clone) target.remove();
+              });
+            }
+
             const NOISE_LINES = [
               'AI 개요', 'AI 모드', 'AI 대답', 'AI 답변',
               '생성형 AI는 실험용입니다.',
               '자세히 알아보기', '더보기', '모두 표시', '접기',
               '좋아요', '싫어요', '공유', '복사', '피드백 보내기', '피드백',
-              '관련 질문', '질문하기', '후속 질문하기', '무엇이든 물어보세요',
+              '질문하기', '후속 질문하기', '무엇이든 물어보세요',
               '검색', '전체', '이미지', '동영상', '뉴스', '지도', '쇼핑', '도서',
               '로그인', '설정', '도구', '약관', '개인정보처리방침', '출처'
             ];
@@ -128,11 +172,10 @@ object ExtractionScript {
             function extractCleanText(el) {
               if (!el) return '';
               const clone = el.cloneNode(true);
+              // 1) 사이드바(대화목록 히스토리) 마커 블록을 버튼이 지워지기 전에 먼저 통째로 제거
+              pruneSidebarBlocks(clone);
+              // 2) 사이드바·네비·헤더·푸터·메뉴·버튼·숨김 요소 제거
               clone.querySelectorAll(EXCLUDE_SELECTOR).forEach(function(n) { n.remove(); });
-              clone.querySelectorAll('button').forEach(function(b) {
-                const bt = (b.innerText || b.textContent || '').trim();
-                if (bt.length <= 14 || isNoiseLine(bt)) b.remove();
-              });
 
               // 블록 요소 앞뒤에 개행을 넣어 가독성 유지
               const blockTags = clone.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, tr, br, div');
@@ -158,6 +201,8 @@ object ExtractionScript {
               for (let i = 0; i < rawLines.length; i++) {
                 const line = rawLines[i].replace(/[ \t]+/g, ' ').trim();
                 if (isNoiseLine(line)) continue;
+                // 3) 마지막 방어선: 사이드바 문구가 들어간 줄은 100% 제거
+                if (hasSidebarMarker(line)) continue;
                 if (line === prevLine) continue;
                 cleaned.push(line);
                 prevLine = line;
@@ -186,11 +231,20 @@ object ExtractionScript {
               return score;
             }
 
-            const selectorGroups = [
+            // 본문 탐색 범위: 중앙 메인 영역(main 또는 [role="main"])만 대상으로 한다 (사이드바 히스토리 드로어 차단)
+            const mainRoot = document.querySelector('main, [role="main"]');
+            const searchScope = mainRoot || document;
+
+            const selectorGroups = mainRoot ? [
               '[data-mcpr], [data-mg-cp], [data-attrid*="ai"], [data-xid*="aim"], [data-container-id*="ai"]',
-              '[role="main"] article, [role="main"] section, main article, main section',
-              '#center_col > div, #rso > div, [role="main"] > div, main > div',
-              '[role="main"], #center_col, #rso, main'
+              'article, section',
+              '#center_col > div, #rso > div, :scope > div',
+              '#center_col, #rso'
+            ] : [
+              '[data-mcpr], [data-mg-cp], [data-attrid*="ai"], [data-xid*="aim"], [data-container-id*="ai"]',
+              'article, section',
+              '#center_col > div, #rso > div',
+              '#center_col, #rso'
             ];
 
             let bestText = '';
@@ -198,9 +252,12 @@ object ExtractionScript {
             let bestScore = -1;
 
             for (let g = 0; g < selectorGroups.length; g++) {
-              const nodes = document.querySelectorAll(selectorGroups[g]);
+              const nodes = Array.prototype.slice.call(searchScope.querySelectorAll(selectorGroups[g]));
+              if (g === selectorGroups.length - 1 && mainRoot) nodes.unshift(mainRoot);
               for (let i = 0; i < nodes.length; i++) {
                 const el = nodes[i];
+                // 사이드바·네비·다이얼로그 등의 내부에 있는 컨테이너는 후보에서 제외
+                if (el.closest && el.closest(SIDEBAR_ANCESTOR_SELECTOR)) continue;
                 const t = extractCleanText(el);
                 if (t.length < 30 || t.length > 12000) continue;
                 const sc = scoreCandidate(el, t);
@@ -215,11 +272,14 @@ object ExtractionScript {
               if (g === 1 && bestText.length >= 180) break;
             }
 
-            // 최후 폴백: 전체 body에서 정제 텍스트 추출
+            // 최후 폴백: main이 없는 경우에만 전체 body에서 정제 텍스트 추출 (동일한 사이드바 필터 적용)
             if (bestText.length < 30 && document.body) {
-              bestText = extractCleanText(document.body);
-              bestEl = document.body;
+              bestText = extractCleanText(mainRoot || document.body);
+              bestEl = mainRoot || document.body;
             }
+
+            // '답변 완료' 푸터 문구 존재 여부 (푸터 요소는 본문에서 제외되므로 페이지 전체 기준으로 별도 확인)
+            const footerSeen = /AI\s*(대답|답변)에는\s*오류가\s*있을\s*수\s*있습니다/.test(bodyText + ' ' + (document.body ? (document.body.textContent || '') : ''));
 
             // 5. 출처 링크 추출 (구글 자체 링크 제외, 최대 4개)
             const sources = [];
@@ -254,6 +314,7 @@ object ExtractionScript {
               text: bestText,
               textLength: bestText.length,
               isStreaming: isStreaming,
+              footerSeen: footerSeen,
               sources: sources,
               pageUrl: href,
               debugHint: '추출 길이=' + bestText.length + ', 스트리밍=' + isStreaming

@@ -22,39 +22,39 @@ enum class AiElement(
 ) {
     HYDROGEN(
         key = "hydrogen",
-        displayName = "Hydrogen · 초안 제안",
+        displayName = "Hydrogen · 핵심 톡",
         shortSymbol = "H",
-        roleTitle = "대표 후보·핵심 브리핑",
+        roleTitle = "핵심 후보 빠르게 던지기",
         paramBadge = "1단계 · 초안",
         accentHex = 0xFF4DABF7,
-        progressLabel = "Hydrogen 초안 제안 중"
+        progressLabel = "Hydrogen 핵심 후보 찾는 중"
     ),
     HELIUM(
         key = "helium",
-        displayName = "Helium · 실속 보완",
+        displayName = "Helium · 실속 태클",
         shortSymbol = "He",
-        roleTitle = "가성비·현실 조건 태클·보완",
-        paramBadge = "2단계 · 보완",
+        roleTitle = "허점·가성비 대안 콕 집기",
+        paramBadge = "2단계 · 태클",
         accentHex = 0xFFFFD43B,
-        progressLabel = "Helium 실속 보완·태클 중"
+        progressLabel = "Helium 가성비 태클 거는 중"
     ),
     NEON(
         key = "neon",
         displayName = "Neon · 팩트체커",
         shortSymbol = "Ne",
-        roleTitle = "허점·과장·단점 날카롭게 지적",
+        roleTitle = "과장·단점·주의점 반박",
         paramBadge = "3단계 · 검증",
         accentHex = 0xFF69DB7C,
-        progressLabel = "Neon 팩트체크 중"
+        progressLabel = "Neon 팩트 체크하는 중"
     ),
     CARBON(
         key = "carbon",
-        displayName = "Carbon · 의장 리포트",
+        displayName = "Carbon · 팀장 판결",
         shortSymbol = "C",
-        roleTitle = "쟁점 2줄 요약·최종 결론",
-        paramBadge = "4단계 · 의장",
-        accentHex = 0xFFFF6B6B,
-        progressLabel = "Carbon 의장 최종 정리 중"
+        roleTitle = "팀 대화 정리·최종 판결",
+        paramBadge = "4단계 · 팀장",
+        accentHex = 0xFFE6C17A,
+        progressLabel = "Carbon 팀장 최종 정리 중"
     );
 
     companion object {

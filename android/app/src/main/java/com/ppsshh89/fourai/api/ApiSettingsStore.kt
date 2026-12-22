@@ -13,7 +13,8 @@ data class ApiSettings(
     val panelModel: String = DEFAULT_PANEL_MODEL,
     val panelFallbackModel: String = DEFAULT_PANEL_FALLBACK_MODEL,
     val chairmanModel: String = DEFAULT_CHAIRMAN_MODEL,
-    val chairmanFallbackModel: String = DEFAULT_CHAIRMAN_FALLBACK_MODEL
+    val chairmanFallbackModel: String = DEFAULT_CHAIRMAN_FALLBACK_MODEL,
+    val autoOpenCarbonTab: Boolean = true // 기본값 ON: 4단계 요약 직후 진짜 삼브 웹 카본 자동 팝업
 ) {
     val hasApiKey: Boolean
         get() = apiKey.trim().isNotEmpty()
@@ -32,7 +33,7 @@ data class ApiSettings(
         const val DEFAULT_PANEL_MODEL = "gemini-helium"
         const val DEFAULT_PANEL_FALLBACK_MODEL = "gemini-2.5-flash"
 
-        // 4단계(Carbon 의장 대행) 기본 모델 및 실패 시 폴백 (고추론 프롬프트 자동 적용)
+        // 4단계(Carbon 팀장 대행) 기본 모델 및 실패 시 폴백 (고추론 프롬프트 자동 적용)
         const val DEFAULT_CHAIRMAN_MODEL = "gemini-2.5-pro"
         const val DEFAULT_CHAIRMAN_FALLBACK_MODEL = "gemini-helium"
 
@@ -72,7 +73,8 @@ class ApiSettingsStore(context: Context) {
             chairmanFallbackModel = prefs.getString(
                 KEY_CHAIRMAN_FALLBACK_MODEL,
                 ApiSettings.DEFAULT_CHAIRMAN_FALLBACK_MODEL
-            ).orEmpty().ifBlank { ApiSettings.DEFAULT_CHAIRMAN_FALLBACK_MODEL }
+            ).orEmpty().ifBlank { ApiSettings.DEFAULT_CHAIRMAN_FALLBACK_MODEL },
+            autoOpenCarbonTab = prefs.getBoolean(KEY_AUTO_OPEN_CARBON_TAB, true)
         )
     }
 
@@ -84,6 +86,7 @@ class ApiSettingsStore(context: Context) {
             .putString(KEY_PANEL_FALLBACK_MODEL, clean.panelFallbackModel)
             .putString(KEY_CHAIRMAN_MODEL, clean.chairmanModel)
             .putString(KEY_CHAIRMAN_FALLBACK_MODEL, clean.chairmanFallbackModel)
+            .putBoolean(KEY_AUTO_OPEN_CARBON_TAB, clean.autoOpenCarbonTab)
             .apply()
     }
 
@@ -120,6 +123,7 @@ class ApiSettingsStore(context: Context) {
         private const val KEY_PANEL_FALLBACK_MODEL = "panel_fallback_model"
         private const val KEY_CHAIRMAN_MODEL = "chairman_model"
         private const val KEY_CHAIRMAN_FALLBACK_MODEL = "chairman_fallback_model"
+        private const val KEY_AUTO_OPEN_CARBON_TAB = "auto_open_carbon_tab"
 
         /** UI 표시용 마스킹 문자열 (예: AIza••••1234) */
         fun maskApiKey(raw: String): String {

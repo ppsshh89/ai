@@ -6,15 +6,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 /**
- * 다크모드 카카오톡 단톡방 감성 컬러 팔레트
+ * 다크모드 카카오톡 단톡방 + 카본 샴페인 골드 & 딥 네이비 컬러 팔레트
  */
 object ChatColors {
     val RoomBackground = Color(0xFF1B2029)
-    val RoomBackgroundDeep = Color(0xFF161B23)
+    val RoomBackgroundDeep = Color(0xFF141923)
     val ChromeBackground = Color(0xFF12161D)
-    val SurfaceCard = Color(0xFF222935)
-    val AiBubble = Color(0xFF262D38)
-    val CarbonBubble = Color(0xFF2F2329)
+    val SurfaceCard = Color(0xFF202733)
+    val AiBubble = Color(0xFF252C38)
+
+    // Carbon 팀장 전용: 붉은색 완전 폐기 → 딥 네이비 & 샴페인 골드
+    val CarbonBubble = Color(0xFF161B26)
+    val Carbon = Color(0xFFE6C17A)        // 샴페인 골드 (테두리·배지·포인트)
+    val CarbonSoftGold = Color(0xFFFFE066) // 본문 볼드 강조 1
+    val CarbonMint = Color(0xFF63E6BE)     // 본문 볼드 강조 2
+
     val MyBubble = Color(0xFFFEE500)
     val TextOnYellow = Color(0xFF191919)
     val TextPrimary = Color(0xFFF1F3F5)
@@ -26,13 +32,15 @@ object ChatColors {
     val Hydrogen = Color(0xFF4DABF7)
     val Helium = Color(0xFFFFD43B)
     val Neon = Color(0xFF69DB7C)
-    val Carbon = Color(0xFFFF6B6B)
+
+    // 삭제/중지/오류 등 위험 액션 전용 (Carbon 카드에는 미사용)
+    val Danger = Color(0xFFE07A7A)
 }
 
 private val FourAiDarkScheme = darkColorScheme(
     primary = ChatColors.MyBubble,
     onPrimary = ChatColors.TextOnYellow,
-    secondary = ChatColors.Hydrogen,
+    secondary = ChatColors.Carbon,
     onSecondary = Color(0xFF12161D),
     background = ChatColors.RoomBackground,
     onBackground = ChatColors.TextPrimary,
@@ -40,7 +48,7 @@ private val FourAiDarkScheme = darkColorScheme(
     onSurface = ChatColors.TextPrimary,
     surfaceVariant = ChatColors.AiBubble,
     onSurfaceVariant = ChatColors.TextSecondary,
-    error = ChatColors.Carbon
+    error = ChatColors.Danger
 )
 
 @Composable

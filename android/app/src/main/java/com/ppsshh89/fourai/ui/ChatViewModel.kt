@@ -50,14 +50,16 @@ data class ChatUiState(
     val isTestingApiKey: Boolean = false,
     val apiTestResult: String? = null,
     val apiTestSuccess: Boolean = false,
+    val isOfficeCollapsed: Boolean = false, // 2D 오피스 회의실 [▲ 접기] 토글 상태
     val editingTarget: Pair<String, AiElement>? = null // (roundId, element) 수동 편집 모달
 )
 
 /**
- * 1회성 UI 이벤트 (토스트)
+ * 1회성 UI 이벤트 (토스트 / 진짜 삼브 웹 카본 자동 인앱 팝업)
  */
 sealed class ChatUiEvent {
     data class Toast(val message: String) : ChatUiEvent()
+    data class OpenCarbonReview(val url: String) : ChatUiEvent()
 }
 
 /**
@@ -231,6 +233,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (!opened) {
             emitToast("인앱 팝업을 열 수 있는 브라우저를 찾지 못했습니다.")
         }
+    }
+
+    /**
+     * 상단 2D 오피스 회의실 [▲ 접기] / [▼ 열기] 토글
+     */
+    fun toggleOfficeCollapsed() {
+        _uiState.update { it.copy(isOfficeCollapsed = !it.isOfficeCollapsed) }
+    }
+
+    /**
+     * 상단 바 빠른 토글: [⚡ 마지막에 진짜 삼브 카본 자동 열기] ON/OFF 즉시 저장
+     */
+    fun toggleAutoOpenCarbonTab() {
+        val next = !_uiState.value.apiSettings.autoOpenCarbonTab
+        val updated = _uiState.value.apiSettings.copy(autoOpenCarbonTab = next)
+        settingsStore.save(updated)
+        _uiState.update { it.copy(apiSettings = updated) }
+        emitToast(
+            if (next) "토론 완료 시 진짜 삼브 웹 카본을 자동으로 엽니다."
+            else "진짜 삼브 웹 카본 자동 열기를 껐습니다."
+        )
     }
 
     /**
@@ -471,12 +494,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val settings = _uiState.value.apiSettings.normalized()
         var haltedAt: AiElement? = null
+        var lastCarbonReviewUrl = ""
+        var panelCountForAutoOpen = 0
 
         try {
             for ((idx, element) in sequence.withIndex()) {
                 val round = findRound(sessionId, roundId) ?: break
 
-                // 앞 단계에서 완료된 동료 발언을 모두 수집
+                // 앞 단계에서 완료된 동료 발언을 모두 수집 (현재 질문·현재 라운드만 참조해 이전 방 제목 혼입 원천 차단)
                 val collected = AiElement.ALL_ORDERED
                     .takeWhile { it != element }
                     .mapNotNull { prev ->
@@ -506,9 +531,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     } else null
 
-                // 카톡 단톡방처럼 말풍선이 순차적으로 올라오는 자연스러운 호흡
+                // 카톡 단톡방 + 2D 오피스 발표자가 자연스럽게 이동하는 호흡
                 if (idx > 0) {
-                    delay(350L)
+                    delay(500L)
                 }
 
                 _uiState.update {
@@ -520,7 +545,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val reviewUrlForCarbon = if (isChairman) {
-                    SearchUrlBuilder.buildCarbonReviewUrl(round.question, collected)
+                    val built = SearchUrlBuilder.buildCarbonReviewUrl(round.question, collected)
+                    lastCarbonReviewUrl = built
+                    panelCountForAutoOpen = collected.size
+                    built
                 } else ""
 
                 updateResponse(sessionId, roundId, element) {
@@ -582,11 +610,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             persistSessionsAsync()
 
             val halted = haltedAt
-            if (halted != null) {
+            val autoOpenEnabled = _uiState.value.apiSettings.autoOpenCarbonTab
+            val shouldAutoOpenCarbon = autoOpenEnabled &&
+                lastCarbonReviewUrl.isNotBlank() &&
+                (halted == null || (halted == AiElement.CARBON && panelCountForAutoOpen >= 3))
+
+            if (shouldAutoOpenCarbon) {
+                emitToast(
+                    if (halted == null) "토론 완료! 진짜 삼브 웹 카본을 자동으로 엽니다."
+                    else "팀원 3인 토론 완료! 진짜 삼브 웹 카본을 바로 엽니다."
+                )
+                delay(550L)
+                _events.tryEmit(ChatUiEvent.OpenCarbonReview(lastCarbonReviewUrl))
+            } else if (halted != null) {
                 val step = AiElement.ALL_ORDERED.indexOf(halted) + 1
                 emitToast("$step/4 ${halted.displayName.substringBefore(" ·")} 단계에서 중단되었습니다. [여기서부터 재시도]를 눌러 이어가세요.")
             } else {
-                emitToast("4단계 토론이 완료되었습니다! 의장 카드 하단에서 실시간 웹 카본 검수도 가능합니다.")
+                emitToast("4단계 토론이 완료되었습니다! 팀장 카드 하단에서 실시간 웹 카본 검수도 가능합니다.")
             }
         } catch (_: CancellationException) {
             // stopCurrentRun에서 상태 정리 처리

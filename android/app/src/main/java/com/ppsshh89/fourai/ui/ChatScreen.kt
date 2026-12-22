@@ -53,7 +53,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -173,14 +172,16 @@ fun ChatScreen(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // 1. 상단 헤더 바 ([≡] + 제목 + [⚙️] + [+ 새 채팅] + [⋮])
+            // 1. 상단 헤더 바 ([≡] + 제목 + [⚡] + [⚙️] + [+ 새 채팅] + [⋮])
             ChatHeaderBar(
-                subtitle = currentSession?.title ?: "Gemini API 4단계 자동 토론",
+                subtitle = currentSession?.title ?: "2D 오피스 · 4단계 단톡방 토론",
                 hasApiKey = state.apiSettings.hasApiKey,
+                autoOpenCarbonTab = state.apiSettings.autoOpenCarbonTab,
                 canDeleteCurrent = currentSession != null,
                 menuExpanded = menuExpanded,
                 onMenuToggle = { menuExpanded = it },
                 onOpenDrawer = { scope.launch { drawerState.open() } },
+                onToggleAutoOpenCarbon = { viewModel.toggleAutoOpenCarbonTab() },
                 onSettingsClick = { viewModel.openSettingsDialog() },
                 onNewChatClick = {
                     viewModel.startNewChat()
@@ -202,6 +203,14 @@ fun ChatScreen(
                         deleteTargetSession = currentSession
                     }
                 }
+            )
+
+            // 1-2. 카이로소프트 감성 실시간 2D 오피스 타이쿤 회의실 (185.dp / [▲ 접기] 지원)
+            OfficeStage(
+                isRunning = state.isRunning,
+                activeElement = state.activeElement,
+                isCollapsed = state.isOfficeCollapsed,
+                onToggleCollapse = { viewModel.toggleOfficeCollapsed() }
             )
 
             // 2. 진행 상태 배너 (4단계 토론 중일 때만 표시)
@@ -331,7 +340,7 @@ fun ChatScreen(
                         deleteTargetSession = null
                         viewModel.deleteSession(targetSession.id)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ChatColors.Carbon)
+                    colors = ButtonDefaults.buttonColors(containerColor = ChatColors.Danger)
                 ) {
                     Text("삭제", color = Color.White, fontWeight = FontWeight.Bold)
                 }
@@ -537,10 +546,12 @@ private fun formatSessionDate(timestamp: Long): String {
 private fun ChatHeaderBar(
     subtitle: String,
     hasApiKey: Boolean,
+    autoOpenCarbonTab: Boolean,
     canDeleteCurrent: Boolean,
     menuExpanded: Boolean,
     onMenuToggle: (Boolean) -> Unit,
     onOpenDrawer: () -> Unit,
+    onToggleAutoOpenCarbon: () -> Unit,
     onSettingsClick: () -> Unit,
     onNewChatClick: () -> Unit,
     onCopyAll: () -> Unit,
@@ -559,13 +570,13 @@ private fun ChatHeaderBar(
             ) {
                 IconButton(
                     onClick = onOpenDrawer,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Menu,
                         contentDescription = "대화목록 열기",
                         tint = ChatColors.TextPrimary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
@@ -574,7 +585,7 @@ private fun ChatHeaderBar(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "4원소 AI 단톡방",
-                        fontSize = 15.sp,
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = ChatColors.TextPrimary,
                         maxLines = 1,
@@ -591,30 +602,51 @@ private fun ChatHeaderBar(
 
                 Spacer(modifier = Modifier.width(4.dp))
 
+                // [⚡] 마지막에 진짜 삼브 카본 자동 열기 빠른 토글 칩
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (autoOpenCarbonTab) Color(0x28E6C17A) else Color(0x14FFFFFF),
+                    border = BorderStroke(
+                        1.dp,
+                        if (autoOpenCarbonTab) ChatColors.Carbon.copy(alpha = 0.85f) else ChatColors.BorderSubtle
+                    ),
+                    modifier = Modifier.clickable { onToggleAutoOpenCarbon() }
+                ) {
+                    Text(
+                        text = if (autoOpenCarbonTab) "⚡ON" else "⚡OFF",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (autoOpenCarbonTab) ChatColors.CarbonSoftGold else ChatColors.TextMuted,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+
                 // 상단 ⚙️ API 키·모델 설정 버튼 (등록 여부에 따라 초록/노란 상태 점 표시)
                 Box {
                     IconButton(
                         onClick = onSettingsClick,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Settings,
                             contentDescription = "API 및 모델 설정",
                             tint = if (hasApiKey) ChatColors.TextPrimary else ChatColors.Helium,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = (-6).dp, y = 7.dp)
-                            .size(7.dp)
+                            .size(6.5.dp)
                             .clip(CircleShape)
                             .background(if (hasApiKey) ChatColors.Neon else ChatColors.Helium)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(3.dp))
+                Spacer(modifier = Modifier.width(2.dp))
 
                 // 우측 [+ 새 채팅] 빠른 버튼
                 Surface(
@@ -624,14 +656,14 @@ private fun ChatHeaderBar(
                     modifier = Modifier.clickable { onNewChatClick() }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Add,
                             contentDescription = "새 채팅",
                             tint = ChatColors.MyBubble,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(2.dp))
                         Text(
@@ -646,13 +678,13 @@ private fun ChatHeaderBar(
                 Box {
                     IconButton(
                         onClick = { onMenuToggle(true) },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.MoreVert,
                             contentDescription = "더보기 메뉴",
                             tint = ChatColors.TextSecondary,
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
@@ -676,8 +708,8 @@ private fun ChatHeaderBar(
                         )
                         if (canDeleteCurrent) {
                             DropdownMenuItem(
-                                text = { Text("현재 대화 삭제", color = ChatColors.Carbon, fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = ChatColors.Carbon) },
+                                text = { Text("현재 대화 삭제", color = ChatColors.Danger, fontSize = 13.sp) },
+                                leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = ChatColors.Danger) },
                                 onClick = onDeleteCurrentRequest
                             )
                         }
@@ -774,13 +806,13 @@ private fun WelcomeGuideCard(
                 color = ChatColors.TextPrimary
             )
             Text(
-                text = "질문 1개를 올리면 공식 Gemini 무료 API로 4명의 동료가 서로 이름을 부르며 반박·보완·검증하고, 마지막 Carbon 의장이 최종 리포트를 정리합니다. 실시간 최신 정보가 필요하면 의장 카드 하단 버튼으로 삼브 웹 카본 인앱 검수를 바로 열 수 있습니다.",
+                text = "질문 1개를 올리면 4명의 도트 팀원이 진짜 단톡방처럼 반박·팩트체크·정리하고, ⚡ 설정이 켜져 있으면 끝나자마자 진짜 삼브 웹 카본 실시간 검색 팝업을 자동으로 열어 줍니다.",
                 fontSize = 13.sp,
                 lineHeight = 20.sp,
                 color = ChatColors.TextSecondary
             )
 
-            // 4원소 역할 요약 카드
+            // 4원소 역할 요약 카드 (2D 도트 얼굴 아바타 통일)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AiElement.ALL_ORDERED.chunked(2).forEach { pair ->
                     Row(
@@ -791,27 +823,17 @@ private fun WelcomeGuideCard(
                             Surface(
                                 shape = RoundedCornerShape(11.dp),
                                 color = Color(0xFF171C24),
-                                border = BorderStroke(1.dp, ChatColors.BorderSubtle),
+                                border = BorderStroke(1.dp, if (el == AiElement.CARBON) ChatColors.Carbon.copy(alpha = 0.45f) else ChatColors.BorderSubtle),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(RoundedCornerShape(9.dp))
-                                            .background(Color(el.accentHex)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = el.shortSymbol,
-                                            color = Color(0xFF12161D),
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 12.sp
-                                        )
-                                    }
+                                    PixelFaceAvatar(
+                                        element = el,
+                                        modifier = Modifier.size(32.dp)
+                                    )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
                                         Text(
@@ -992,7 +1014,7 @@ private fun AiBubbleRow(
         isCarbon && response.status == ResponseStatus.COMPLETED ->
             BorderStroke(1.5.dp, ChatColors.Carbon)
         isCarbon ->
-            BorderStroke(1.dp, Color(0x88FF6B6B))
+            BorderStroke(1.dp, ChatColors.Carbon.copy(alpha = 0.65f))
         else ->
             BorderStroke(1.dp, ChatColors.BorderSubtle)
     }
@@ -1001,20 +1023,11 @@ private fun AiBubbleRow(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(accent),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = element.shortSymbol,
-                color = Color(0xFF12161D),
-                fontWeight = FontWeight.Black,
-                fontSize = 13.sp
-            )
-        }
+        // 알파벳 원형 대신 2D 도트 얼굴 아바타 (H 파란 머리 / He 노란 후드 / Ne 민트 안경 / C 골드 왕관 팀장)
+        PixelFaceAvatar(
+            element = element,
+            modifier = Modifier.size(38.dp)
+        )
 
         Spacer(modifier = Modifier.width(8.dp))
 
@@ -1026,7 +1039,7 @@ private fun AiBubbleRow(
             ) {
                 Text(
                     text = element.displayName,
-                    color = Color(0xFFDEE2E6),
+                    color = if (isCarbon) ChatColors.Carbon else Color(0xFFDEE2E6),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -1034,11 +1047,11 @@ private fun AiBubbleRow(
                 )
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color(0x14FFFFFF)
+                    color = if (isCarbon) Color(0x1EE6C17A) else Color(0x14FFFFFF)
                 ) {
                     Text(
                         text = response.modelUsed.ifBlank { element.paramBadge },
-                        color = ChatColors.TextSecondary,
+                        color = if (isCarbon) ChatColors.CarbonSoftGold else ChatColors.TextSecondary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -1061,23 +1074,17 @@ private fun AiBubbleRow(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         if (isCarbon) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.WorkspacePremium,
-                                    contentDescription = null,
-                                    tint = Color(0xFFFFA8A8),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0x1FE6C17A),
+                                border = BorderStroke(1.dp, ChatColors.Carbon.copy(alpha = 0.6f))
+                            ) {
                                 Text(
-                                    text = if (response.status == ResponseStatus.COMPLETED) {
-                                        "Carbon 의장 최종 교통정리 리포트"
-                                    } else {
-                                        "Carbon 의장실 (팀원 3인 쟁점 종합)"
-                                    },
-                                    color = Color(0xFFFFA8A8),
+                                    text = "👑 Carbon 팀장 최종 판결",
+                                    color = ChatColors.Carbon,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                                 )
                             }
                         }
@@ -1096,10 +1103,10 @@ private fun AiBubbleRow(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = when (element) {
-                                            AiElement.HYDROGEN -> "핵심 후보와 요점을 정리하는 중…"
-                                            AiElement.HELIUM -> "하이드로젠 발언을 검토·보완하는 중…"
-                                            AiElement.NEON -> "앞선 두 발언의 허점을 팩트체크하는 중…"
-                                            AiElement.CARBON -> "쟁점 2줄 요약과 최종 결론 작성 중…"
+                                            AiElement.HYDROGEN -> "핵심 후보 빠르게 정리하는 중…"
+                                            AiElement.HELIUM -> "하이드로젠 말에 가성비 태클 거는 중…"
+                                            AiElement.NEON -> "둘 다 스톱! 팩트 체크하는 중…"
+                                            AiElement.CARBON -> "팀장 최종 결론 정리하는 중…"
                                         },
                                         color = ChatColors.TextSecondary,
                                         fontSize = 12.sp
@@ -1107,7 +1114,8 @@ private fun AiBubbleRow(
                                 }
                             }
                             ResponseStatus.COMPLETED -> {
-                                val boldHighlight = if (isCarbon) Color(0xFFFFE3E3) else Color(0xFFFFF3BF)
+                                val boldPrimary = if (isCarbon) ChatColors.CarbonSoftGold else Color(0xFFFFF3BF)
+                                val boldSecondary = if (isCarbon) ChatColors.CarbonMint else Color(0xFFFFF3BF)
                                 val paragraphs = splitIntoParagraphs(response.text)
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     paragraphs.forEach { paragraph ->
@@ -1115,7 +1123,8 @@ private fun AiBubbleRow(
                                             text = buildBubbleAnnotatedString(
                                                 paragraph = paragraph,
                                                 accentColor = accent,
-                                                boldColor = boldHighlight
+                                                boldColor = boldPrimary,
+                                                secondaryBoldColor = boldSecondary
                                             ),
                                             color = ChatColors.TextPrimary,
                                             fontSize = 14.5.sp,
@@ -1141,12 +1150,12 @@ private fun AiBubbleRow(
                             }
                         }
 
-                        // 4단계 의장 카드 하단 '[👑 삼브 웹 카본(실시간 검색)으로 최종 검수]' 원터치 인앱 팝업 버튼
+                        // 4단계 팀장 카드 하단 '[👑 삼브 웹 카본(실시간 검색)으로 최종 검수]' 원터치 인앱 팝업 버튼
                         if (showCarbonReviewButton) {
                             Surface(
                                 shape = RoundedCornerShape(11.dp),
-                                color = Color(0x33FFD43B),
-                                border = BorderStroke(1.dp, Color(0x99FFD43B)),
+                                color = Color(0x22E6C17A),
+                                border = BorderStroke(1.dp, ChatColors.Carbon),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onCarbonReviewClick() }
@@ -1158,7 +1167,7 @@ private fun AiBubbleRow(
                                 ) {
                                     Text(
                                         text = "👑 삼브 웹 카본(실시간 검색)으로 최종 검수",
-                                        color = Color(0xFFFFF3BF),
+                                        color = ChatColors.CarbonSoftGold,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         maxLines = 1,
@@ -1221,14 +1230,18 @@ private fun AiBubbleRow(
 private fun StatusBadgeChip(status: ResponseStatus, isCarbon: Boolean) {
     val (label, bg, fg) = when (status) {
         ResponseStatus.PENDING -> Triple("대기", Color(0x14FFFFFF), ChatColors.TextMuted)
-        ResponseStatus.LOADING -> Triple("토론중", Color(0x284DABF7), Color(0xFF74C0FC))
+        ResponseStatus.LOADING -> if (isCarbon) {
+            Triple("정리중", Color(0x24E6C17A), ChatColors.CarbonSoftGold)
+        } else {
+            Triple("토론중", Color(0x284DABF7), Color(0xFF74C0FC))
+        }
         ResponseStatus.STREAMING -> Triple("수신중", Color(0x28FFD43B), Color(0xFFFFE066))
         ResponseStatus.COMPLETED -> if (isCarbon) {
-            Triple("최종 결론", Color(0x33FF6B6B), Color(0xFFFFA8A8))
+            Triple("최종 판결", Color(0x28E6C17A), ChatColors.CarbonSoftGold)
         } else {
             Triple("완료", Color(0x2869DB7C), Color(0xFF8CE99A))
         }
-        ResponseStatus.FAILED -> Triple("확인 필요", Color(0x33FF6B6B), Color(0xFFFFA8A8))
+        ResponseStatus.FAILED -> Triple("확인 필요", Color(0x33E07A7A), Color(0xFFFFC9C9))
         ResponseStatus.SKIPPED -> Triple("중단됨", Color(0x1FFFFFFF), ChatColors.TextSecondary)
     }
 

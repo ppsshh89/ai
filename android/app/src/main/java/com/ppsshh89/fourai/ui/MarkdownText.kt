@@ -80,15 +80,17 @@ fun parseMarkdownSegments(paragraph: String): List<BubbleTextSegment> {
 
 /**
  * 말풍선용 AnnotatedString 생성기
- * - `**핵심 키워드**`: Bold + 밝은 강조색
+ * - `**핵심 키워드**`: Bold + 밝은 강조색 (secondaryBoldColor 지정 시 소프트 골드·에메랄드 민트처럼 2색 교차 강조)
  * - `• `: 모델 포인트 색 + Bold
  */
 fun buildBubbleAnnotatedString(
     paragraph: String,
     accentColor: Color,
-    boldColor: Color
+    boldColor: Color,
+    secondaryBoldColor: Color = boldColor
 ): AnnotatedString {
     val segments = parseMarkdownSegments(paragraph)
+    var boldToggle = 0
     return buildAnnotatedString {
         segments.forEach { seg ->
             when {
@@ -98,7 +100,9 @@ fun buildBubbleAnnotatedString(
                     pop()
                 }
                 seg.isBold -> {
-                    pushStyle(SpanStyle(color = boldColor, fontWeight = FontWeight.Bold))
+                    val chosen = if (boldToggle % 2 == 0) boldColor else secondaryBoldColor
+                    boldToggle++
+                    pushStyle(SpanStyle(color = chosen, fontWeight = FontWeight.Bold))
                     append(seg.text)
                     pop()
                 }

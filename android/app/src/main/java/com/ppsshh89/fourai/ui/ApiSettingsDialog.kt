@@ -76,6 +76,7 @@ fun ApiSettingsDialog(
     var panelFallback by remember(initialSettings) { mutableStateOf(initialSettings.panelFallbackModel) }
     var chairmanModel by remember(initialSettings) { mutableStateOf(initialSettings.chairmanModel) }
     var chairmanFallback by remember(initialSettings) { mutableStateOf(initialSettings.chairmanFallbackModel) }
+    var autoOpenCarbonTab by remember(initialSettings) { mutableStateOf(initialSettings.autoOpenCarbonTab) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedContainerColor = Color(0xFF141922),
@@ -228,8 +229,47 @@ fun ApiSettingsDialog(
                                 apiKey = ""
                                 onClearKey()
                             }) {
-                                Text("저장 키 삭제", color = ChatColors.Carbon, fontSize = 11.sp)
+                                Text("저장 키 삭제", color = ChatColors.Danger, fontSize = 11.sp)
                             }
+                        }
+                    }
+
+                    // 마지막에 진짜 삼브 카본 자동 열기 토글 (기본값 ON)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ChatColors.CarbonBubble,
+                        border = BorderStroke(1.dp, ChatColors.Carbon.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "⚡ 마지막에 진짜 삼브 카본 자동 열기",
+                                    color = ChatColors.CarbonSoftGold,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "4단계 요약 직후 실시간 검색 카본 팝업을 자동으로 띄웁니다.",
+                                    color = ChatColors.TextMuted,
+                                    fontSize = 10.sp,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            androidx.compose.material3.Switch(
+                                checked = autoOpenCarbonTab,
+                                onCheckedChange = { autoOpenCarbonTab = it },
+                                colors = androidx.compose.material3.SwitchDefaults.colors(
+                                    checkedThumbColor = ChatColors.CarbonBubble,
+                                    checkedTrackColor = ChatColors.Carbon,
+                                    uncheckedThumbColor = ChatColors.TextSecondary,
+                                    uncheckedTrackColor = Color(0xFF2B3240)
+                                )
+                            )
                         }
                     }
 
@@ -259,10 +299,10 @@ fun ApiSettingsDialog(
                     if (!testResult.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (testSuccess) Color(0x2269DB7C) else Color(0x22FF6B6B),
+                            color = if (testSuccess) Color(0x2269DB7C) else Color(0x22E07A7A),
                             border = BorderStroke(
                                 1.dp,
-                                if (testSuccess) Color(0x5569DB7C) else Color(0x55FF6B6B)
+                                if (testSuccess) Color(0x5569DB7C) else Color(0x55E07A7A)
                             ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -333,7 +373,7 @@ fun ApiSettingsDialog(
                     OutlinedTextField(
                         value = chairmanModel,
                         onValueChange = { chairmanModel = it },
-                        label = { Text("4단계 의장 기본 모델 (Carbon 대행)", fontSize = 11.sp) },
+                        label = { Text("4단계 팀장 기본 모델 (Carbon 대행)", fontSize = 11.sp) },
                         singleLine = true,
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth()
@@ -341,14 +381,14 @@ fun ApiSettingsDialog(
                     OutlinedTextField(
                         value = chairmanFallback,
                         onValueChange = { chairmanFallback = it },
-                        label = { Text("4단계 의장 폴백 모델 (고추론 프롬프트)", fontSize = 11.sp) },
+                        label = { Text("4단계 팀장 폴백 모델 (고추론 프롬프트)", fontSize = 11.sp) },
                         singleLine = true,
                         colors = fieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     Text(
-                        text = "※ 4단계 실패 시 자동으로 고추론 프롬프트로 폴백되며, 의장 카드 하단 버튼으로 삼브 웹 카본 실시간 검색 검수를 바로 열 수 있습니다.",
+                        text = "※ 4단계 실패 시 자동으로 고추론 프롬프트로 폴백되며, 팀장 카드 하단 버튼으로 삼브 웹 카본 실시간 검색 검수를 언제든 다시 열 수 있습니다.",
                         color = ChatColors.TextMuted,
                         fontSize = 11.sp,
                         lineHeight = 16.sp
@@ -373,7 +413,8 @@ fun ApiSettingsDialog(
                                     panelModel = panelModel,
                                     panelFallbackModel = panelFallback,
                                     chairmanModel = chairmanModel,
-                                    chairmanFallbackModel = chairmanFallback
+                                    chairmanFallbackModel = chairmanFallback,
+                                    autoOpenCarbonTab = autoOpenCarbonTab
                                 )
                             )
                         },

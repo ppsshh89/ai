@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.view.ViewGroup
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -28,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -47,13 +47,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,7 +66,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -94,9 +92,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.ppsshh89.fourai.data.AgentResponse
 import com.ppsshh89.fourai.data.AiElement
 import com.ppsshh89.fourai.data.ChatSession
@@ -112,6 +107,9 @@ import java.util.Locale
 
 /**
  * 4원소 AI 단톡방 메인 Compose 화면
+ * - 공식 Gemini REST API 4단계 동료 토론 티키타카
+ * - 4단계 의장 카드 하단 '[👑 삼브 웹 카본(실시간 검색)으로 최종 검수]' 인앱 Custom Tabs 버튼
+ * - 제미나이 스타일 좌측 슬라이드 대화목록(ModalNavigationDrawer) 및 [+ 새 채팅]
  */
 @Composable
 fun ChatScreen(
@@ -119,8 +117,6 @@ fun ChatScreen(
     onShowToast: (String) -> Unit
 ) {
     val state by viewModel.uiState.collectAsState()
-    val currentUrl by viewModel.webExtractor.currentUrl.collectAsState()
-    val pageProgress by viewModel.webExtractor.pageProgress.collectAsState()
     val context = LocalContext.current
 
     var inputText by remember { mutableStateOf("") }
@@ -177,22 +173,18 @@ fun ChatScreen(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // 1. 상단 헤더 바 ([≡] + 제목 + [● 로그인됨] + [+ 새 채팅] + [⋮])
+            // 1. 상단 헤더 바 ([≡] + 제목 + [⚙️] + [+ 새 채팅] + [⋮])
             ChatHeaderBar(
-                subtitle = currentSession?.title ?: "API 키 없음 · 삼성 브라우저 AI 모드",
-                hasGoogleCookie = state.hasGoogleCookie,
+                subtitle = currentSession?.title ?: "Gemini API 4단계 자동 토론",
+                hasApiKey = state.apiSettings.hasApiKey,
                 canDeleteCurrent = currentSession != null,
                 menuExpanded = menuExpanded,
                 onMenuToggle = { menuExpanded = it },
                 onOpenDrawer = { scope.launch { drawerState.open() } },
+                onSettingsClick = { viewModel.openSettingsDialog() },
                 onNewChatClick = {
                     viewModel.startNewChat()
                     inputText = ""
-                },
-                onLoginClick = { viewModel.openLoginSessionSheet() },
-                onWebViewClick = {
-                    menuExpanded = false
-                    viewModel.openWebViewInspector()
                 },
                 onCopyAll = {
                     menuExpanded = false
@@ -212,14 +204,13 @@ fun ChatScreen(
                 }
             )
 
-            // 2. 진행 상태 배너 (순차 호출 중일 때만 표시 · 기존 파일 백업 안내 바 제거됨)
+            // 2. 진행 상태 배너 (4단계 토론 중일 때만 표시)
             if (state.isRunning) {
                 RunningStatusBanner(
                     stepIndex = state.activeStepIndex,
                     activeElement = state.activeElement,
                     message = state.statusBannerText,
-                    onStop = { viewModel.stopCurrentRun() },
-                    onInspect = { viewModel.openWebViewInspector("진행 중 내장 WebView 화면") }
+                    onStop = { viewModel.stopCurrentRun() }
                 )
             }
 
@@ -235,8 +226,8 @@ fun ChatScreen(
                 if (state.rounds.isEmpty()) {
                     item(key = "welcome_card") {
                         WelcomeGuideCard(
-                            hasGoogleCookie = state.hasGoogleCookie,
-                            onLoginClick = { viewModel.openLoginSessionSheet() },
+                            hasApiKey = state.apiSettings.hasApiKey,
+                            onSettingsClick = { viewModel.openSettingsDialog() },
                             onSampleClick = { sample ->
                                 inputText = sample
                                 viewModel.submitQuestion(sample)
@@ -251,12 +242,7 @@ fun ChatScreen(
                             isGlobalRunning = state.isRunning,
                             onRetry = { el -> viewModel.retryFromElement(round.id, el) },
                             onEdit = { el -> viewModel.openEditModal(round.id, el) },
-                            onOpenWebView = { el, url ->
-                                viewModel.openWebViewInspector(
-                                    title = "${el.displayName} 원본 검색",
-                                    urlToLoad = url.ifBlank { null }
-                                )
-                            },
+                            onCarbonReviewClick = { viewModel.openCarbonReviewCustomTab(context, round) },
                             onCopy = { el, txt ->
                                 copyToClipboard(context, el.displayName, txt)
                                 onShowToast("${el.displayName} 답변을 복사했습니다.")
@@ -291,26 +277,19 @@ fun ChatScreen(
         }
     }
 
-    // 5. 내장 WebView 모달 (구글 로그인/세션 확인, 캡차 직접 해결, 실시간 화면 확인)
-    if (state.showWebViewSheet) {
-        val latestRound = state.rounds.lastOrNull()
-        val captureTarget = state.authPrompt?.element ?: state.activeElement ?: AiElement.HYDROGEN
-        WebViewModalDialog(
-            title = state.webViewSheetTitle,
-            currentUrl = currentUrl,
-            progress = pageProgress,
-            authPrompt = state.authPrompt,
-            webView = viewModel.webExtractor.webView,
-            canCaptureToBubble = latestRound != null,
-            captureLabel = "${captureTarget.shortSymbol} 말풍선에 담기",
-            onReload = { viewModel.reloadWebView() },
-            onCapture = {
-                if (latestRound != null) {
-                    viewModel.captureCurrentWebViewToElement(latestRound.id, captureTarget)
-                }
-            },
-            onResumeOrDone = { viewModel.closeWebViewSheet(resumeAfterAuth = true) },
-            onSkipOrClose = { viewModel.closeWebViewSheet(resumeAfterAuth = false) }
+    // 5. Gemini API 및 모델 매핑 설정 다이얼로그
+    if (state.showSettingsDialog) {
+        ApiSettingsDialog(
+            initialSettings = state.apiSettings,
+            isEncryptedStorage = state.isEncryptedKeyStorage,
+            isTesting = state.isTestingApiKey,
+            testResult = state.apiTestResult,
+            testSuccess = state.apiTestSuccess,
+            onOpenKeyGuide = { viewModel.openAiStudioKeyPage(context) },
+            onTestConnection = { key, model -> viewModel.testApiConnection(key, model) },
+            onClearKey = { viewModel.clearApiKey() },
+            onDismiss = { viewModel.closeSettingsDialog() },
+            onSave = { updated -> viewModel.saveApiSettings(updated) }
         )
     }
 
@@ -392,7 +371,6 @@ private fun ChatHistoryDrawerContent(
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            // 서랍 헤더
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -407,7 +385,7 @@ private fun ChatHistoryDrawerContent(
                         color = ChatColors.TextPrimary
                     )
                     Text(
-                        text = "H → He → Ne → C 순차 릴레이",
+                        text = "H → He → Ne → C 동료 토론",
                         fontSize = 11.sp,
                         color = ChatColors.TextMuted
                     )
@@ -461,7 +439,6 @@ private fun ChatHistoryDrawerContent(
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
             )
 
-            // 중단 스크롤 대화 목록
             if (sessions.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -559,14 +536,13 @@ private fun formatSessionDate(timestamp: Long): String {
 @Composable
 private fun ChatHeaderBar(
     subtitle: String,
-    hasGoogleCookie: Boolean,
+    hasApiKey: Boolean,
     canDeleteCurrent: Boolean,
     menuExpanded: Boolean,
     onMenuToggle: (Boolean) -> Unit,
     onOpenDrawer: () -> Unit,
+    onSettingsClick: () -> Unit,
     onNewChatClick: () -> Unit,
-    onLoginClick: () -> Unit,
-    onWebViewClick: () -> Unit,
     onCopyAll: () -> Unit,
     onDeleteCurrentRequest: () -> Unit
 ) {
@@ -581,7 +557,6 @@ private fun ChatHeaderBar(
                     .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 좌측 [≡] 대화목록 서랍 열기 버튼
                 IconButton(
                     onClick = onOpenDrawer,
                     modifier = Modifier.size(38.dp)
@@ -616,26 +591,30 @@ private fun ChatHeaderBar(
 
                 Spacer(modifier = Modifier.width(4.dp))
 
-                // [구글 로그인] 버튼 + 로그인 배지 (기존 로직 그대로: SID/SSID 확인 시 초록색)
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF212733),
-                    border = BorderStroke(
-                        1.dp,
-                        if (hasGoogleCookie) Color(0x6669DB7C) else Color(0x66FFD43B)
-                    ),
-                    modifier = Modifier.clickable { onLoginClick() }
-                ) {
-                    Text(
-                        text = if (hasGoogleCookie) "● 로그인됨" else "● 구글 로그인",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (hasGoogleCookie) ChatColors.Neon else ChatColors.Helium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                // 상단 ⚙️ API 키·모델 설정 버튼 (등록 여부에 따라 초록/노란 상태 점 표시)
+                Box {
+                    IconButton(
+                        onClick = onSettingsClick,
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = "API 및 모델 설정",
+                            tint = if (hasApiKey) ChatColors.TextPrimary else ChatColors.Helium,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = (-6).dp, y = 7.dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (hasApiKey) ChatColors.Neon else ChatColors.Helium)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(5.dp))
+                Spacer(modifier = Modifier.width(3.dp))
 
                 // 우측 [+ 새 채팅] 빠른 버튼
                 Surface(
@@ -664,7 +643,6 @@ private fun ChatHeaderBar(
                     }
                 }
 
-                // 보조 관리 메뉴 (외부 파일 백업/복원 제거됨)
                 Box {
                     IconButton(
                         onClick = { onMenuToggle(true) },
@@ -684,9 +662,12 @@ private fun ChatHeaderBar(
                         modifier = Modifier.background(ChatColors.SurfaceCard)
                     ) {
                         DropdownMenuItem(
-                            text = { Text("내장 웹뷰 보기", color = ChatColors.TextPrimary, fontSize = 13.sp) },
-                            leadingIcon = { Icon(Icons.Filled.Language, null, tint = ChatColors.Hydrogen) },
-                            onClick = onWebViewClick
+                            text = { Text("API 및 모델 설정", color = ChatColors.TextPrimary, fontSize = 13.sp) },
+                            leadingIcon = { Icon(Icons.Filled.Settings, null, tint = ChatColors.Hydrogen) },
+                            onClick = {
+                                onMenuToggle(false)
+                                onSettingsClick()
+                            }
                         )
                         DropdownMenuItem(
                             text = { Text("현재 대화 복사", color = ChatColors.TextPrimary, fontSize = 13.sp) },
@@ -713,8 +694,7 @@ private fun RunningStatusBanner(
     stepIndex: Int,
     activeElement: AiElement?,
     message: String,
-    onStop: () -> Unit,
-    onInspect: () -> Unit
+    onStop: () -> Unit
 ) {
     val accent = activeElement?.let { Color(it.accentHex) } ?: ChatColors.Hydrogen
     Column(
@@ -736,7 +716,7 @@ private fun RunningStatusBanner(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = message.ifBlank { "순차 호출 진행 중…" },
+                text = message.ifBlank { "4단계 동료 토론 진행 중…" },
                 color = ChatColors.TextPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -745,17 +725,6 @@ private fun RunningStatusBanner(
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "보기",
-                color = ChatColors.Hydrogen,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { onInspect() }
-                    .padding(horizontal = 6.dp, vertical = 3.dp)
-            )
-            Spacer(modifier = Modifier.width(4.dp))
             Surface(
                 shape = RoundedCornerShape(7.dp),
                 color = Color(0x33FF6B6B),
@@ -784,8 +753,8 @@ private fun RunningStatusBanner(
 
 @Composable
 private fun WelcomeGuideCard(
-    hasGoogleCookie: Boolean,
-    onLoginClick: () -> Unit,
+    hasApiKey: Boolean,
+    onSettingsClick: () -> Unit,
     onSampleClick: (String) -> Unit
 ) {
     Surface(
@@ -799,15 +768,15 @@ private fun WelcomeGuideCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "4원소 AI 원탁회의에 오신 걸 환영합니다",
+                text = "4원소 AI 동료 토론방에 오신 걸 환영합니다",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = ChatColors.TextPrimary
             )
             Text(
-                text = "질문 1개를 입력하면 1/4 Hydrogen(초안) → 2/4 Helium(보완) → 3/4 Neon(팩트체크) 순서로 앞 모델의 답변을 읽고 발전시키며, 마지막 4/4 Carbon 의장이 전체 토론을 종합해 최종 결론을 내립니다.",
+                text = "질문 1개를 올리면 공식 Gemini 무료 API로 4명의 동료가 서로 이름을 부르며 반박·보완·검증하고, 마지막 Carbon 의장이 최종 리포트를 정리합니다. 실시간 최신 정보가 필요하면 의장 카드 하단 버튼으로 삼브 웹 카본 인앱 검수를 바로 열 수 있습니다.",
                 fontSize = 13.sp,
-                lineHeight = 19.sp,
+                lineHeight = 20.sp,
                 color = ChatColors.TextSecondary
             )
 
@@ -866,28 +835,28 @@ private fun WelcomeGuideCard(
                 }
             }
 
-            if (!hasGoogleCookie) {
+            if (!hasApiKey) {
                 Surface(
                     shape = RoundedCornerShape(11.dp),
                     color = Color(0x1FFFD43B),
                     border = BorderStroke(1.dp, Color(0x44FFD43B)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onLoginClick() }
+                        .clickable { onSettingsClick() }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            Icons.Filled.VerifiedUser,
+                            Icons.Filled.Key,
                             contentDescription = null,
                             tint = ChatColors.Helium,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "먼저 상단 [구글 로그인]을 1회 진행하면 AI 모드 응답이 훨씬 안정적입니다.",
+                            text = "먼저 우측 상단 ⚙️ 설정에서 Google AI Studio 무료 티어 API 키를 1회 등록해 주세요. (터치 시 열기)",
                             color = Color(0xFFFFE899),
                             fontSize = 12.sp,
                             lineHeight = 17.sp
@@ -896,7 +865,6 @@ private fun WelcomeGuideCard(
                 }
             }
 
-            // 예시 질문 칩
             Text(
                 text = "바로 테스트할 예시 질문",
                 fontSize = 11.sp,
@@ -932,19 +900,20 @@ private fun MeetingRoundSection(
     isGlobalRunning: Boolean,
     onRetry: (AiElement) -> Unit,
     onEdit: (AiElement) -> Unit,
-    onOpenWebView: (AiElement, String) -> Unit,
+    onCarbonReviewClick: () -> Unit,
     onCopy: (AiElement, String) -> Unit,
     onOpenExternal: (String) -> Unit
 ) {
+    val hasAnyPanelAnswer = AiElement.PANEL_MEMBERS.any { !round.responses[it]?.text.isNullOrBlank() }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 시스템 날짜/라운드 구분 알약
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = Color(0x55000000)
             ) {
                 Text(
-                    text = "4원소 원탁회의 시작 · ${round.createdAt}",
+                    text = "4원소 동료 토론 시작 · ${round.createdAt}",
                     color = Color(0xFFCED4DA),
                     fontSize = 11.sp,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -983,13 +952,19 @@ private fun MeetingRoundSection(
         // 4원소 말풍선 (Hydrogen → Helium → Neon → Carbon)
         AiElement.ALL_ORDERED.forEach { element ->
             val res = round.responses[element] ?: AgentResponse()
+            val showCarbonReview = element == AiElement.CARBON &&
+                (res.status == ResponseStatus.COMPLETED ||
+                    res.status == ResponseStatus.FAILED ||
+                    res.status == ResponseStatus.SKIPPED ||
+                    hasAnyPanelAnswer)
             AiBubbleRow(
                 element = element,
                 response = res,
                 isGlobalRunning = isGlobalRunning,
+                showCarbonReviewButton = showCarbonReview,
+                onCarbonReviewClick = onCarbonReviewClick,
                 onRetry = { onRetry(element) },
                 onEdit = { onEdit(element) },
-                onOpenWebView = { onOpenWebView(element, res.sourceUrl) },
                 onCopy = { onCopy(element, res.text) },
                 onOpenExternal = onOpenExternal
             )
@@ -1003,9 +978,10 @@ private fun AiBubbleRow(
     element: AiElement,
     response: AgentResponse,
     isGlobalRunning: Boolean,
+    showCarbonReviewButton: Boolean,
+    onCarbonReviewClick: () -> Unit,
     onRetry: () -> Unit,
     onEdit: () -> Unit,
-    onOpenWebView: () -> Unit,
     onCopy: () -> Unit,
     onOpenExternal: (String) -> Unit
 ) {
@@ -1025,7 +1001,6 @@ private fun AiBubbleRow(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top
     ) {
-        // 아바타
         Box(
             modifier = Modifier
                 .size(36.dp)
@@ -1044,7 +1019,6 @@ private fun AiBubbleRow(
         Spacer(modifier = Modifier.width(8.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            // 이름 + 파라미터 배지 + 상태 태그
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1054,17 +1028,21 @@ private fun AiBubbleRow(
                     text = element.displayName,
                     color = Color(0xFFDEE2E6),
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = Color(0x14FFFFFF)
                 ) {
                     Text(
-                        text = element.paramBadge,
+                        text = response.modelUsed.ifBlank { element.paramBadge },
                         color = ChatColors.TextSecondary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                     )
                 }
@@ -1093,9 +1071,9 @@ private fun AiBubbleRow(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = if (response.status == ResponseStatus.COMPLETED) {
-                                        "Carbon 의장 최종 판결"
+                                        "Carbon 의장 최종 교통정리 리포트"
                                     } else {
-                                        "Carbon 의장 최종 판결실 (3개 의견 종합)"
+                                        "Carbon 의장실 (팀원 3인 쟁점 종합)"
                                     },
                                     color = Color(0xFFFFA8A8),
                                     fontSize = 11.sp,
@@ -1107,7 +1085,7 @@ private fun AiBubbleRow(
                         when (response.status) {
                             ResponseStatus.PENDING -> {
                                 Text(
-                                    text = "앞 단계 답변을 받은 뒤 이어서 [${element.roleTitle}] 단계를 진행합니다…",
+                                    text = "앞선 동료 발언을 받은 뒤 [${element.roleTitle}] 차례가 이어집니다…",
                                     color = ChatColors.TextMuted,
                                     fontSize = 13.sp
                                 )
@@ -1117,10 +1095,11 @@ private fun AiBubbleRow(
                                     TypingDotsIndicator(color = accent)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (response.status == ResponseStatus.STREAMING) {
-                                            "AI 모드 답변 스트리밍 수신 중…"
-                                        } else {
-                                            "검색 페이지 불러오는 중…"
+                                        text = when (element) {
+                                            AiElement.HYDROGEN -> "핵심 후보와 요점을 정리하는 중…"
+                                            AiElement.HELIUM -> "하이드로젠 발언을 검토·보완하는 중…"
+                                            AiElement.NEON -> "앞선 두 발언의 허점을 팩트체크하는 중…"
+                                            AiElement.CARBON -> "쟁점 2줄 요약과 최종 결론 작성 중…"
                                         },
                                         color = ChatColors.TextSecondary,
                                         fontSize = 12.sp
@@ -1154,7 +1133,7 @@ private fun AiBubbleRow(
                             }
                             ResponseStatus.FAILED, ResponseStatus.SKIPPED -> {
                                 Text(
-                                    text = response.errorHint.ifBlank { "응답을 자동으로 가져오지 못했습니다." },
+                                    text = response.errorHint.ifBlank { "응답을 받아오지 못했습니다. 잠시 후 재시도해 주세요." },
                                     color = Color(0xFFFFC9C9),
                                     fontSize = 13.sp,
                                     lineHeight = 19.sp
@@ -1162,7 +1141,33 @@ private fun AiBubbleRow(
                             }
                         }
 
-                        // 하단 유틸 액션 버튼
+                        // 4단계 의장 카드 하단 '[👑 삼브 웹 카본(실시간 검색)으로 최종 검수]' 원터치 인앱 팝업 버튼
+                        if (showCarbonReviewButton) {
+                            Surface(
+                                shape = RoundedCornerShape(11.dp),
+                                color = Color(0x33FFD43B),
+                                border = BorderStroke(1.dp, Color(0x99FFD43B)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onCarbonReviewClick() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = "👑 삼브 웹 카본(실시간 검색)으로 최종 검수",
+                                        color = Color(0xFFFFF3BF),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
                         if (response.status != ResponseStatus.PENDING &&
                             response.status != ResponseStatus.LOADING &&
                             response.status != ResponseStatus.STREAMING
@@ -1174,7 +1179,6 @@ private fun AiBubbleRow(
                                 val needsRetry = response.status == ResponseStatus.FAILED ||
                                     response.status == ResponseStatus.SKIPPED
                                 if (needsRetry) {
-                                    // 실패한 단계부터 이어서 Carbon까지 릴레이 재실행
                                     MiniActionChip(
                                         label = "여기서부터 재시도",
                                         icon = Icons.Filled.Refresh,
@@ -1195,9 +1199,6 @@ private fun AiBubbleRow(
                                     )
                                 }
                                 MiniActionChip("수동 입력", Icons.Filled.Edit, onClick = onEdit)
-                                if (response.sourceUrl.isNotBlank()) {
-                                    MiniActionChip("원문", Icons.Filled.Language, onClick = onOpenWebView)
-                                }
                             }
                         }
                     }
@@ -1220,15 +1221,15 @@ private fun AiBubbleRow(
 private fun StatusBadgeChip(status: ResponseStatus, isCarbon: Boolean) {
     val (label, bg, fg) = when (status) {
         ResponseStatus.PENDING -> Triple("대기", Color(0x14FFFFFF), ChatColors.TextMuted)
-        ResponseStatus.LOADING -> Triple("로딩", Color(0x284DABF7), Color(0xFF74C0FC))
+        ResponseStatus.LOADING -> Triple("토론중", Color(0x284DABF7), Color(0xFF74C0FC))
         ResponseStatus.STREAMING -> Triple("수신중", Color(0x28FFD43B), Color(0xFFFFE066))
         ResponseStatus.COMPLETED -> if (isCarbon) {
-            Triple("최종 판결", Color(0x33FF6B6B), Color(0xFFFFA8A8))
+            Triple("최종 결론", Color(0x33FF6B6B), Color(0xFFFFA8A8))
         } else {
             Triple("완료", Color(0x2869DB7C), Color(0xFF8CE99A))
         }
         ResponseStatus.FAILED -> Triple("확인 필요", Color(0x33FF6B6B), Color(0xFFFFA8A8))
-        ResponseStatus.SKIPPED -> Triple("건너뜀", Color(0x1FFFFFFF), ChatColors.TextSecondary)
+        ResponseStatus.SKIPPED -> Triple("중단됨", Color(0x1FFFFFFF), ChatColors.TextSecondary)
     }
 
     Surface(shape = RoundedCornerShape(999.dp), color = bg) {
@@ -1286,7 +1287,7 @@ private fun MiniActionChip(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    highlight: Boolean = false // 실패 단계의 [여기서부터 재시도] 강조 표시
+    highlight: Boolean = false
 ) {
     val bg = if (highlight) Color(0x33FEE500) else Color(0x14FFFFFF)
     val fg = if (highlight) Color(0xFFFFE866) else ChatColors.TextSecondary
@@ -1359,7 +1360,7 @@ private fun ChatInputBar(
                     onValueChange = onValueChange,
                     placeholder = {
                         Text(
-                            text = if (isRunning) "회의 진행 중… (완료 후 질문 가능)" else "질문 입력 (예: 오창 양청리 삼겹살집)",
+                            text = if (isRunning) "동료 토론 진행 중… (완료 후 질문 가능)" else "질문 입력 (예: 오창 양청리 삼겹살집)",
                             fontSize = 13.sp,
                             color = ChatColors.TextMuted
                         )
@@ -1401,179 +1402,6 @@ private fun ChatInputBar(
 }
 
 @Composable
-private fun WebViewModalDialog(
-    title: String,
-    currentUrl: String,
-    progress: Int,
-    authPrompt: com.ppsshh89.fourai.data.AuthPromptState?,
-    webView: android.webkit.WebView,
-    canCaptureToBubble: Boolean,
-    captureLabel: String,
-    onReload: () -> Unit,
-    onCapture: () -> Unit,
-    onResumeOrDone: () -> Unit,
-    onSkipOrClose: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onSkipOrClose,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnClickOutside = false
-        )
-    ) {
-        // 전체 화면 WebView (구글 로그인 / 캡차 직접 해결 / 실시간 화면 확인)
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            shape = RoundedCornerShape(0.dp),
-            color = ChatColors.ChromeBackground
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // 모달 상단 바
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            color = ChatColors.TextPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = currentUrl.ifBlank { "로딩 준비 중…" },
-                            color = ChatColors.TextMuted,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = onReload) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "새로고침", tint = ChatColors.TextSecondary)
-                    }
-                    IconButton(onClick = onSkipOrClose) {
-                        Icon(Icons.Filled.Close, contentDescription = "닫기", tint = ChatColors.TextSecondary)
-                    }
-                }
-
-                if (progress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { progress / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp),
-                        color = ChatColors.Hydrogen,
-                        trackColor = Color(0xFF232A36)
-                    )
-                }
-
-                // 캡차/로그인 직접 해결 안내 배너
-                if (authPrompt != null) {
-                    Surface(
-                        color = Color(0x28FFD43B),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.Security, null, tint = ChatColors.Helium, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = authPrompt.message,
-                                color = Color(0xFFFFE899),
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp
-                            )
-                        }
-                    }
-                }
-
-                // 공유 내장 WebView
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .background(Color.White)
-                ) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = {
-                            (webView.parent as? ViewGroup)?.removeView(webView)
-                            webView
-                        },
-                        update = { view ->
-                            // 별도 재로드 없이 현재 세션 화면 유지
-                            view.requestLayout()
-                        }
-                    )
-                }
-
-                // 모달 하단 제어 바
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ChatColors.ChromeBackground)
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (authPrompt != null) {
-                        OutlinedButton(
-                            onClick = onSkipOrClose,
-                            border = BorderStroke(1.dp, ChatColors.BorderStrong),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("건너뛰기", color = ChatColors.TextSecondary, fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = onResumeOrDone,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ChatColors.MyBubble,
-                                contentColor = ChatColors.TextOnYellow
-                            ),
-                            modifier = Modifier.weight(1.3f)
-                        ) {
-                            Text("확인 완료 · 계속 진행", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    } else {
-                        if (canCaptureToBubble) {
-                            OutlinedButton(
-                                onClick = onCapture,
-                                border = BorderStroke(1.dp, ChatColors.BorderStrong),
-                                modifier = Modifier.weight(1.2f)
-                            ) {
-                                Text(
-                                    text = captureLabel,
-                                    color = ChatColors.Hydrogen,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Button(
-                            onClick = onResumeOrDone,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ChatColors.MyBubble,
-                                contentColor = ChatColors.TextOnYellow
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("세션 저장·닫기", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ManualEditDialog(
     element: AiElement,
     initialText: String,
@@ -1595,7 +1423,7 @@ private fun ManualEditDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "자동 추출이 아쉬울 때 웹 화면에서 복사한 답변을 직접 붙여넣을 수 있습니다.",
+                    text = "필요할 때 직접 발언 내용을 편집하거나 붙여넣을 수 있습니다.",
                     color = ChatColors.TextSecondary,
                     fontSize = 12.sp
                 )

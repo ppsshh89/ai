@@ -158,6 +158,7 @@ class ChatHistoryStore(private val context: Context) {
                 eObj.put("sourceUrl", res.sourceUrl)
                 eObj.put("savedAt", res.savedAt)
                 eObj.put("errorHint", res.errorHint)
+                eObj.put("modelUsed", res.modelUsed)
 
                 val srcArr = JSONArray()
                 res.sources.forEach { src ->
@@ -221,7 +222,8 @@ class ChatHistoryStore(private val context: Context) {
                             sourceUrl = rawField.optString("sourceUrl", ""),
                             savedAt = rawField.optString("savedAt", ""),
                             errorHint = rawField.optString("errorHint", ""),
-                            sources = sources
+                            sources = sources,
+                            modelUsed = rawField.optString("modelUsed", "")
                         )
                     }
                     is String -> AgentResponse(

@@ -6,8 +6,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 4원소 AI 모델 정의 (4단계 순차 릴레이: Hydrogen → Helium → Neon → Carbon)
- * 외부 유료 API나 API 키를 일절 사용하지 않고, 지정된 구글 검색 AI 모드 웹 주소 4개만 사용한다.
+ * 4원소 AI 동료 토론 모델 정의 (Hydrogen → Helium → Neon → Carbon).
+ * Google AI Studio 무료 티어 공식 Gemini REST API로 4단계 토론을 실행하고,
+ * 최종 실시간 검색 검수는 삼브 웹 카본 Custom Tabs 인앱 팝업으로 연결한다.
  */
 enum class AiElement(
     val key: String,
@@ -16,48 +17,47 @@ enum class AiElement(
     val roleTitle: String,
     val paramBadge: String,
     val accentHex: Long,
-    // 진행 배너에 표시할 단계 문구 (예: "1/4 Hydrogen 조사 중")
+    // 진행 배너에 표시할 단계 문구 (예: "1/4 Hydrogen 초안 제안 중")
     val progressLabel: String
 ) {
     HYDROGEN(
         key = "hydrogen",
-        displayName = "Hydrogen · 핵심 조사",
+        displayName = "Hydrogen · 초안 제안",
         shortSymbol = "H",
-        roleTitle = "초안 및 후보 탐색",
-        paramBadge = "기본 AI 모드",
+        roleTitle = "대표 후보·핵심 브리핑",
+        paramBadge = "1단계 · 초안",
         accentHex = 0xFF4DABF7,
-        progressLabel = "Hydrogen 조사 중"
+        progressLabel = "Hydrogen 초안 제안 중"
     ),
     HELIUM(
         key = "helium",
         displayName = "Helium · 실속 보완",
         shortSymbol = "He",
-        roleTitle = "Hydrogen 검토 및 보완",
-        paramBadge = "arv=6",
+        roleTitle = "가성비·현실 조건 태클·보완",
+        paramBadge = "2단계 · 보완",
         accentHex = 0xFFFFD43B,
-        progressLabel = "Helium 보완 중"
+        progressLabel = "Helium 실속 보완·태클 중"
     ),
     NEON(
         key = "neon",
-        displayName = "Neon · 팩트검증",
+        displayName = "Neon · 팩트체커",
         shortSymbol = "Ne",
-        roleTitle = "앞선 두 모델 팩트체크·약점 비판",
-        paramBadge = "arv=5",
+        roleTitle = "허점·과장·단점 날카롭게 지적",
+        paramBadge = "3단계 · 검증",
         accentHex = 0xFF69DB7C,
         progressLabel = "Neon 팩트체크 중"
     ),
     CARBON(
         key = "carbon",
-        displayName = "Carbon · 의장 판결",
+        displayName = "Carbon · 의장 리포트",
         shortSymbol = "C",
-        roleTitle = "전체 토론 종합 및 최종 결론",
-        paramBadge = "arv=4",
+        roleTitle = "쟁점 2줄 요약·최종 결론",
+        paramBadge = "4단계 · 의장",
         accentHex = 0xFFFF6B6B,
-        progressLabel = "Carbon 최종 판결 중"
+        progressLabel = "Carbon 의장 최종 정리 중"
     );
 
     companion object {
-        // 순차 호출 대상 (봇 탐지 방지를 위해 1개씩 차례로 로드)
         val PANEL_MEMBERS = listOf(HYDROGEN, HELIUM, NEON)
         val ALL_ORDERED = listOf(HYDROGEN, HELIUM, NEON, CARBON)
 
@@ -66,44 +66,32 @@ enum class AiElement(
 }
 
 /**
- * 지정된 구글 검색 AI 모드 주소 규격 생성기
+ * 삼브 웹 카본(실시간 검색) 인앱 Custom Tabs 직통 URL 생성기.
  * 도메인은 반드시 "https://" + "www.google.com" + "/search" 로 결합한다.
- *
- * [릴레이 규칙] 앞 모델의 '정제된' 답변 일부를 다음 모델의 질문(q)에 포함시켜 순차 로드한다.
- * 질문 맨 앞에는 항상 {원래 질문}을 두어 구글 AI 모드 '대화목록' 제목이 깔끔하게 보이게 한다.
  */
 object SearchUrlBuilder {
     private val SEARCH_BASE_URL: String = "https://" + "www.google.com" + "/search"
-    private val GOOGLE_HOME_URL: String = "https://" + "www.google.com" + "/"
+    private const val CARBON_QUERY_PREFIX = "?hl=ko&sclient=mobile-gws-wiz-hp&udm=50&arv=4&zs=1&q="
 
-    /** 로그인 후 www.google.com 세션을 확인하기 위해 불러오는 주소 */
-    val SESSION_CHECK_URL: String = GOOGLE_HOME_URL
-
-    /** 구글 로그인 주소 (로그인 완료 시 www.google.com 으로 이동) */
-    val LOGIN_URL: String =
-        "https://" + "accounts.google.com" + "/ServiceLogin?hl=ko&continue=" + encodeQuery(GOOGLE_HOME_URL)
-
-    // 릴레이 전달 시 이전 모델 답변 최대 글자 수 (URL 길이 제한 방지)
-    private const val HELIUM_SEES_HYDROGEN = 450
-    private const val NEON_SEES_HYDROGEN = 350
-    private const val NEON_SEES_HELIUM = 350
-    private const val CARBON_SEES_HYDROGEN = 300
-    private const val CARBON_SEES_HELIUM = 300
-    private const val CARBON_SEES_NEON = 350
+    // URL 길이 제한 방지를 위한 팀원별 요약 상한
+    private const val CARBON_REVIEW_H_MAX = 280
+    private const val CARBON_REVIEW_HE_MAX = 280
+    private const val CARBON_REVIEW_NE_MAX = 320
 
     /**
      * UTF-8 URL 인코딩 (웹의 encodeURIComponent와 동일하게 공백을 %20으로 처리)
      */
-    private fun encodeQuery(text: String): String {
+    internal fun encodeQuery(text: String): String {
         return URLEncoder.encode(text, "UTF-8").replace("+", "%20")
     }
 
     /**
-     * 이전 모델 답변의 핵심 앞부분만 최대 maxChars자까지 잘라 한 줄로 압축한다.
+     * 이전 발언을 URL 안전 길이로 한 줄 압축한다. (마크다운 볼드 기호는 제거해 검색 질의 가독성 유지)
      */
     fun summarizeForPrompt(raw: String?, maxChars: Int): String {
         val compact = raw.orEmpty()
             .replace("\r", "")
+            .replace("**", "")
             .replace(Regex("\\s+"), " ")
             .trim()
         if (compact.isEmpty()) return "(응답 없음)"
@@ -111,64 +99,33 @@ object SearchUrlBuilder {
     }
 
     /**
-     * 단계별 릴레이 질문 텍스트 생성 (이 문자열이 그대로 q 파라미터가 된다)
-     * collectedAnswers: 앞 단계에서 정제된 답변 (AiElement -> 순수 답변 본문)
+     * 4단계 의장 카드 하단 '[👑 삼브 웹 카본(실시간 검색)으로 최종 검수]' 버튼용 직통 질의 텍스트 생성
      */
-    fun buildPrompt(
-        element: AiElement,
+    fun buildCarbonReviewPrompt(
         originalQuestion: String,
-        collectedAnswers: Map<AiElement, String> = emptyMap()
+        collectedAnswers: Map<AiElement, String>
     ): String {
         val q = originalQuestion.trim()
-        val h = collectedAnswers[AiElement.HYDROGEN]
-        val he = collectedAnswers[AiElement.HELIUM]
-        val ne = collectedAnswers[AiElement.NEON]
+        val h = summarizeForPrompt(collectedAnswers[AiElement.HYDROGEN], CARBON_REVIEW_H_MAX)
+        val he = summarizeForPrompt(collectedAnswers[AiElement.HELIUM], CARBON_REVIEW_HE_MAX)
+        val ne = summarizeForPrompt(collectedAnswers[AiElement.NEON], CARBON_REVIEW_NE_MAX)
 
-        return when (element) {
-            AiElement.HYDROGEN ->
-                "$q (핵심 정보와 대표 후보 위주로 5줄 이내로 빠르게 조사해줘)"
-
-            AiElement.HELIUM ->
-                "$q\n" +
-                    "[앞선 Hydrogen 조사 결과]: ${summarizeForPrompt(h, HELIUM_SEES_HYDROGEN)}\n" +
-                    "위 조사 결과를 검토해서 빠진 정보나 실속·가성비 관점의 보완 의견을 5줄 이내로 덧붙여줘."
-
-            AiElement.NEON ->
-                "$q\n" +
-                    "[Hydrogen 의견]: ${summarizeForPrompt(h, NEON_SEES_HYDROGEN)}\n" +
-                    "[Helium 보완]: ${summarizeForPrompt(he, NEON_SEES_HELIUM)}\n" +
-                    "위 두 모델의 의견에서 틀린 팩트, 광고성 함정, 주의할 단점을 냉정하게 교차검증해줘."
-
-            AiElement.CARBON ->
-                "$q\n" +
-                    "[1단계 Hydrogen]: ${summarizeForPrompt(h, CARBON_SEES_HYDROGEN)}\n" +
-                    "[2단계 Helium]: ${summarizeForPrompt(he, CARBON_SEES_HELIUM)}\n" +
-                    "[3단계 Neon 검증]: ${summarizeForPrompt(ne, CARBON_SEES_NEON)}\n" +
-                    "너는 최종 의장이야. 앞선 3단계의 순차 논의를 모두 종합해 가장 정확하고 실용적인 최종 결론을 내려줘."
-        }
+        return "$q\n" +
+            "[1단계 Hydrogen]: $h\n" +
+            "[2단계 Helium]: $he\n" +
+            "[3단계 Neon]: $ne\n" +
+            "위 3명의 사전 토론 내용을 최신 실시간 웹 검색으로 팩트체크해서 최종 결론을 알려줘."
     }
 
     /**
-     * 각 모델의 정확한 쿼리 파라미터 규격으로 최종 웹 URL 조립
+     * 삼브 웹 카본(실시간 검색) 직통 주소 조립
      */
-    fun buildUrl(
-        element: AiElement,
+    fun buildCarbonReviewUrl(
         originalQuestion: String,
-        collectedAnswers: Map<AiElement, String> = emptyMap()
+        collectedAnswers: Map<AiElement, String>
     ): String {
-        val prompt = buildPrompt(element, originalQuestion, collectedAnswers)
-        val q = encodeQuery(prompt)
-        val queryString = when (element) {
-            AiElement.HYDROGEN ->
-                "?hl=ko&sclient=mobile-gws-wiz-hp&aep=126&udm=50&csuir=1&q=$q&oq=$q"
-            AiElement.HELIUM ->
-                "?hl=ko&sclient=mobile-gws-wiz-hp&aep=126&udm=50&arv=6&csuir=1&q=$q&oq=$q"
-            AiElement.NEON ->
-                "?hl=ko&sclient=mobile-gws-wiz-hp&aep=126&udm=50&arv=5&csuir=1&q=$q&oq=$q"
-            AiElement.CARBON ->
-                "?hl=ko&sclient=mobile-gws-wiz-hp&udm=50&arv=4&zs=1&q=$q&oq=$q"
-        }
-        return SEARCH_BASE_URL + queryString
+        val prompt = buildCarbonReviewPrompt(originalQuestion, collectedAnswers)
+        return SEARCH_BASE_URL + CARBON_QUERY_PREFIX + encodeQuery(prompt)
     }
 }
 
@@ -185,7 +142,7 @@ enum class ResponseStatus {
 }
 
 /**
- * 출처 링크 정보
+ * 출처 링크 정보 (기존 대화 데이터 JSON 하위 호환 유지)
  */
 data class SourceLink(
     val title: String,
@@ -194,6 +151,7 @@ data class SourceLink(
 
 /**
  * 한 모델의 답변 말풍선 데이터
+ * modelUsed는 v2.0.0 추가 필드로 기존 JSON에 없어도 빈 문자열로 안전하게 호환된다.
  */
 data class AgentResponse(
     val text: String = "",
@@ -201,7 +159,8 @@ data class AgentResponse(
     val sourceUrl: String = "",
     val savedAt: String = "",
     val errorHint: String = "",
-    val sources: List<SourceLink> = emptyList()
+    val sources: List<SourceLink> = emptyList(),
+    val modelUsed: String = ""
 )
 
 /**
@@ -212,15 +171,6 @@ data class MeetingRound(
     val question: String,
     val createdAt: String,
     val responses: Map<AiElement, AgentResponse> = AiElement.ALL_ORDERED.associateWith { AgentResponse() }
-)
-
-/**
- * 캡차 또는 구글 로그인 수동 처리 요청 정보
- */
-data class AuthPromptState(
-    val kind: String, // "CAPTCHA" 또는 "LOGIN" 또는 "MANUAL_CHECK"
-    val message: String,
-    val element: AiElement? = null
 )
 
 /**

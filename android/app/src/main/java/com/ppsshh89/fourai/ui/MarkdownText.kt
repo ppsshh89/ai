@@ -45,6 +45,9 @@ fun parseMarkdownSegments(paragraph: String): List<BubbleTextSegment> {
         if (line.startsWith("• ")) {
             result.add(BubbleTextSegment("• ", isBold = true, isBulletMarker = true))
             line = line.removePrefix("• ")
+        } else if (line.startsWith("- ")) {
+            result.add(BubbleTextSegment("• ", isBold = true, isBulletMarker = true))
+            line = line.removePrefix("- ")
         }
 
         var cursor = 0

@@ -63,14 +63,14 @@ jobs:
           tag_name: latest
           name: 4원소 AI 단톡방 최신 APK
           body: |
-            자동 빌드된 **4원소 AI 단톡방** Android APK입니다.
+            자동 빌드된 **4원소 AI 단톡방 v2.0.0** Android APK입니다.
 
-            - 외부 유료 API / `GEMINI_API_KEY` 미사용
-            - 지정된 삼성 브라우저 기반 구글 검색 AI 모드 4개 주소(Hydrogen → Helium → Neon → Carbon) 전용
-            - 하단 면책문구·약관·출처 카드 100% 절단 + 첫 주어·인라인 고유명사 보존
-            - 마크다운 볼드(`**강조**`) 렌더링·문단 여백·줄간격(24sp) 가독성 개선
-            - 사이드바 오염 텍스트 차단 + 제미나이 스타일 좌측 대화목록·새 채팅 UI
-            - 고정 서명 키 적용 (향후 업데이트 시 앱 삭제 없이 덮어쓰기 설치 가능)
+            - **구글 약관 100% 준수:** WebView 자동 스크래핑·쿠키 추출기 완전 제거
+            - **공식 Gemini REST API 연동:** 설정(⚙️)에서 Google AI Studio 무료 티어 API 키를 1회 등록해 기기 암호화 저장소에 보관
+            - **4단계 동료 토론 티키타카:** Hydrogen(초안) → Helium(실속 보완·태클) → Neon(팩트체크) → Carbon(의장 최종 정리)
+            - **무료 티어 모델 기본 매핑 및 자동 폴백:** 1~3단계 `gemini-helium` → `gemini-2.5-flash`, 4단계 `gemini-2.5-pro` → `gemini-helium` (고추론 프롬프트)
+            - **삼브 웹 카본 인앱 팝업:** 4단계 의장 카드 하단 `[👑 삼브 웹 카본(실시간 검색)으로 최종 검수]` 버튼으로 Custom Tabs 인앱 검색 검수
+            - 기존 좌측 슬라이드 대화목록·새 채팅 및 고정 서명 키 유지 (앱 삭제 없이 덮어쓰기 업데이트 가능)
 
             **설치 파일:** `4element-ai-chat-latest.apk` (Android 8.0 이상)
           files: |

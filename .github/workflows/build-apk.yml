@@ -45,8 +45,8 @@ jobs:
       - name: APK 파일 이름 정리
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk dist/4원소AI단톡방-latest.apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/4원소AI단톡방-debug.apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist/4element-ai-chat-latest.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/4element-ai-chat-debug.apk
           ls -lh dist/
 
       - name: GitHub Actions 아티팩트 업로드
@@ -72,10 +72,10 @@ jobs:
             - 사이드바 오염 텍스트 차단 + 제미나이 스타일 좌측 대화목록·새 채팅 UI
             - 고정 서명 키 적용 (향후 업데이트 시 앱 삭제 없이 덮어쓰기 설치 가능)
 
-            **설치 파일:** `4원소AI단톡방-latest.apk` (Android 8.0 이상)
+            **설치 파일:** `4element-ai-chat-latest.apk` (Android 8.0 이상)
           files: |
-            dist/4원소AI단톡방-latest.apk
-            dist/4원소AI단톡방-debug.apk
+            dist/4element-ai-chat-latest.apk
+            dist/4element-ai-chat-debug.apk
           draft: false
           prerelease: false
           make_latest: "true"

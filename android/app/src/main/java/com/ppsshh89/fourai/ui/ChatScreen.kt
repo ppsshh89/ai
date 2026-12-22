@@ -220,7 +220,7 @@ fun ChatScreen(
                     MeetingRoundSection(
                         round = round,
                         isGlobalRunning = state.isRunning,
-                        onRetry = { el -> viewModel.retryElement(round.id, el) },
+                        onRetry = { el -> viewModel.retryFromElement(round.id, el) },
                         onEdit = { el -> viewModel.openEditModal(round.id, el) },
                         onOpenWebView = { el, url ->
                             viewModel.openWebViewInspector(
@@ -385,32 +385,25 @@ private fun ChatHeaderBar(
                     )
                 }
 
-                // [구글 로그인/세션 확인] 버튼
+                // [구글 로그인] 버튼 + 로그인 배지 (SID 또는 SSID 쿠키가 실제로 확인될 때만 초록색)
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = Color(0xFF212733),
                     border = BorderStroke(
                         1.dp,
-                        if (hasGoogleCookie) Color(0x6669DB7C) else ChatColors.BorderStrong
+                        if (hasGoogleCookie) Color(0x6669DB7C) else Color(0x66FFD43B)
                     ),
                     modifier = Modifier.clickable { onLoginClick() }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (hasGoogleCookie) ChatColors.Neon else ChatColors.Helium)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = if (hasGoogleCookie) "세션 확인" else "구글 로그인",
+                            text = if (hasGoogleCookie) "● 로그인됨" else "● 구글 로그인",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ChatColors.TextPrimary
+                            color = if (hasGoogleCookie) ChatColors.Neon else ChatColors.Helium
                         )
                     }
                 }
@@ -574,7 +567,7 @@ private fun WelcomeGuideCard(
                 color = ChatColors.TextPrimary
             )
             Text(
-                text = "질문 1개를 입력하면 Hydrogen → Helium → Neon 순서로 1개씩 구글 검색 AI 모드 의견을 수집한 뒤, 마지막에 Carbon 의장이 3개 의견을 종합·검증해 최종 결론 말풍선을 띄웁니다.",
+                text = "질문 1개를 입력하면 1/4 Hydrogen(초안) → 2/4 Helium(보완) → 3/4 Neon(팩트체크) 순서로 앞 모델의 답변을 읽고 발전시키며, 마지막 4/4 Carbon 의장이 전체 토론을 종합해 최종 결론을 내립니다.",
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 color = ChatColors.TextSecondary
@@ -656,7 +649,7 @@ private fun WelcomeGuideCard(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "먼저 [구글 로그인/세션 확인]을 1회 진행하면 AI 모드 응답이 훨씬 안정적입니다.",
+                            text = "먼저 상단 [구글 로그인]을 1회 진행하면 AI 모드 응답이 훨씬 안정적입니다.",
                             color = Color(0xFFFFE899),
                             fontSize = 12.sp,
                             lineHeight = 17.sp
@@ -876,7 +869,7 @@ private fun AiBubbleRow(
                         when (response.status) {
                             ResponseStatus.PENDING -> {
                                 Text(
-                                    text = "${element.roleTitle} 차례를 기다리고 있습니다…",
+                                    text = "앞 단계 답변을 받은 뒤 이어서 [${element.roleTitle}] 단계를 진행합니다…",
                                     color = ChatColors.TextMuted,
                                     fontSize = 13.sp
                                 )
@@ -929,15 +922,29 @@ private fun AiBubbleRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                val needsRetry = response.status == ResponseStatus.FAILED ||
+                                    response.status == ResponseStatus.SKIPPED
+                                if (needsRetry) {
+                                    // 실패한 단계부터 이어서 Carbon까지 릴레이 재실행
+                                    MiniActionChip(
+                                        label = "여기서부터 재시도",
+                                        icon = Icons.Filled.Refresh,
+                                        enabled = !isGlobalRunning,
+                                        highlight = true,
+                                        onClick = onRetry
+                                    )
+                                }
                                 if (response.text.isNotBlank()) {
                                     MiniActionChip("복사", Icons.Filled.ContentCopy, onCopy)
                                 }
-                                MiniActionChip(
-                                    label = "재시도",
-                                    icon = Icons.Filled.Refresh,
-                                    enabled = !isGlobalRunning,
-                                    onClick = onRetry
-                                )
+                                if (!needsRetry) {
+                                    MiniActionChip(
+                                        label = "이 단계부터 재실행",
+                                        icon = Icons.Filled.Refresh,
+                                        enabled = !isGlobalRunning,
+                                        onClick = onRetry
+                                    )
+                                }
                                 MiniActionChip("수동 입력", Icons.Filled.Edit, onClick = onEdit)
                                 if (response.sourceUrl.isNotBlank()) {
                                     MiniActionChip("원문", Icons.Filled.Language, onClick = onOpenWebView)
@@ -1029,12 +1036,16 @@ private fun MiniActionChip(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    highlight: Boolean = false // 실패 단계의 [여기서부터 재시도] 강조 표시
 ) {
+    val bg = if (highlight) Color(0x33FEE500) else Color(0x14FFFFFF)
+    val fg = if (highlight) Color(0xFFFFE866) else ChatColors.TextSecondary
+    val borderColor = if (highlight) Color(0x88FEE500) else ChatColors.BorderSubtle
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = Color(0x14FFFFFF),
-        border = BorderStroke(1.dp, ChatColors.BorderSubtle),
+        color = bg,
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .alpha(if (enabled) 1f else 0.45f)
             .clickable(enabled = enabled) { onClick() }
@@ -1043,9 +1054,9 @@ private fun MiniActionChip(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = ChatColors.TextSecondary, modifier = Modifier.size(12.dp))
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(12.dp))
             Spacer(modifier = Modifier.width(3.dp))
-            Text(label, color = ChatColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = fg, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -1156,15 +1167,16 @@ private fun WebViewModalDialog(
 ) {
     Dialog(
         onDismissRequest = onSkipOrClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnClickOutside = false
+        )
     ) {
+        // 전체 화면 WebView (구글 로그인 / 캡차 직접 해결 / 실시간 화면 확인)
         Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.96f)
-                .fillMaxHeight(0.92f),
-            shape = RoundedCornerShape(18.dp),
-            color = ChatColors.ChromeBackground,
-            border = BorderStroke(1.dp, ChatColors.BorderStrong)
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(0.dp),
+            color = ChatColors.ChromeBackground
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // 모달 상단 바

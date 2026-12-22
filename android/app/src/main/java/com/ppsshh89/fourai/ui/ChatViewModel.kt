@@ -38,9 +38,10 @@ data class ChatUiState(
     val activeStepIndex: Int = 0, // 1..4
     val statusBannerText: String = "",
     val showWebViewSheet: Boolean = false,
+    val isLoginSheet: Boolean = false, // 구글 로그인용 전체 화면 WebView 여부
     val webViewSheetTitle: String = "내장 웹 브라우저",
     val authPrompt: AuthPromptState? = null,
-    val hasGoogleCookie: Boolean = false,
+    val hasGoogleCookie: Boolean = false, // SID 또는 SSID 쿠키가 실제로 확인된 경우에만 true
     val lastBackupMessage: String = "Documents/${BackupManager.BACKUP_FILE_NAME} 자동 백업 대기",
     val editingTarget: Pair<String, AiElement>? = null // (roundId, element) 수동 편집 모달
 )
@@ -54,9 +55,11 @@ sealed class ChatUiEvent {
 }
 
 /**
- * 4원소 AI 단톡방 순차 티키타카 상태 머신 ViewModel
- * - 봇 탐지 완화를 위해 반드시 Hydrogen → Helium → Neon 순서로 1개씩 순차 호출
- * - 3개 답변이 모이면 [원래 질문 + 3개 모델 의견 요약]으로 Carbon(arv=4) 최종 판결 자동 실행
+ * 4원소 AI 단톡방 4단계 순차 릴레이 파이프라인 ViewModel
+ *
+ * 1/4 Hydrogen(초안·후보 탐색) → 2/4 Helium(검토·보완) → 3/4 Neon(팩트체크·약점 비판) → 4/4 Carbon(종합·최종 결론)
+ * 앞 모델의 '정제된 답변'을 다음 모델의 질문(q)에 포함해 반드시 1개씩 순차 로드한다.
+ * (구글 AI 모드 '대화목록'에도 4번의 검색 세션이 모두 기록된다)
  */
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -73,7 +76,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var authResumeSignal: CompletableDeferred<Boolean>? = null
 
     init {
-        val loaded = backupManager.loadInternal()
+        // 앱이 강제 종료되어 '로딩/수신 중'으로 저장된 단계는 재시도 가능한 상태로 정리
+        val loaded = backupManager.loadInternal().map { round ->
+            round.copy(
+                responses = round.responses.mapValues { (_, res) ->
+                    if (res.status == ResponseStatus.LOADING || res.status == ResponseStatus.STREAMING) {
+                        res.copy(
+                            status = ResponseStatus.SKIPPED,
+                            errorHint = "이전 실행이 중단되었습니다. [여기서부터 재시도]로 이어가세요."
+                        )
+                    } else res
+                }
+            )
+        }
         val hasCookie = webExtractor.refreshGoogleCookieStatus()
         _uiState.update {
             it.copy(
@@ -87,7 +102,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        // 쿠키 상태 변화를 실시간 UI에 반영
+        // 쿠키 상태 변화를 실시간 UI(상단 배지)에 반영
         viewModelScope.launch {
             webExtractor.hasGoogleSessionCookie.collect { loggedIn ->
                 _uiState.update { it.copy(hasGoogleCookie = loggedIn) }
@@ -96,7 +111,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 새 질문을 단톡방에 등록하고 4원소 순차 원탁회의를 시작한다.
+     * 새 질문을 단톡방에 등록하고 4단계 릴레이를 시작한다.
      */
     fun submitQuestion(rawQuestion: String) {
         val question = rawQuestion.trim()
@@ -122,36 +137,58 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 isRunning = true,
                 activeElement = AiElement.HYDROGEN,
                 activeStepIndex = 1,
-                statusBannerText = "4원소 원탁회의 시작 · Hydrogen 준비 중…"
+                statusBannerText = bannerText(AiElement.HYDROGEN, "준비 중…")
             )
         }
         persistInternalOnly()
 
         activeRunJob = viewModelScope.launch {
-            runSequentialCouncil(round.id, AiElement.ALL_ORDERED)
+            runRelay(round.id, AiElement.ALL_ORDERED)
         }
     }
 
     /**
-     * 특정 모델 말풍선 하나만 다시 호출한다.
-     * Carbon을 재시도하면 현재 모여 있는 H/He/Ne 답변을 다시 조합해 전송한다.
+     * 선택한 단계부터 끝(Carbon)까지 이어서 다시 실행한다.
+     * 선택 단계 이후의 답변은 앞 단계 결과에 의존하므로 함께 초기화한 뒤 순서대로 재실행한다.
      */
-    fun retryElement(roundId: String, element: AiElement) {
+    fun retryFromElement(roundId: String, element: AiElement) {
         if (_uiState.value.isRunning) {
             emitToast("현재 진행 중인 작업이 끝난 뒤 재시도해 주세요.")
             return
         }
-        val targetList = listOf(element)
-        _uiState.update {
-            it.copy(
+        // 선택 단계 이전 답변이 비어 있으면 릴레이 문맥이 없으므로 가장 앞의 빈 단계부터 시작
+        val round = findRound(roundId) ?: return
+        val firstGap = AiElement.ALL_ORDERED
+            .takeWhile { it != element }
+            .firstOrNull { round.responses[it]?.text.isNullOrBlank() }
+        val startFrom = firstGap ?: element
+        val finalSequence = AiElement.ALL_ORDERED.dropWhile { it != startFrom }
+        if (startFrom != element) {
+            emitToast("${startFrom.displayName.substringBefore(" ·")} 답변이 비어 있어 해당 단계부터 이어서 진행합니다.")
+        }
+
+        // 재실행 대상 단계 초기화
+        _uiState.update { state ->
+            val updated = state.rounds.map { r ->
+                if (r.id != roundId) r else {
+                    val newMap = r.responses.toMutableMap()
+                    finalSequence.forEach { el -> newMap[el] = AgentResponse(status = ResponseStatus.PENDING) }
+                    r.copy(responses = newMap)
+                }
+            }
+            val first = finalSequence.first()
+            state.copy(
+                rounds = updated,
                 isRunning = true,
-                activeElement = element,
-                activeStepIndex = AiElement.ALL_ORDERED.indexOf(element) + 1,
-                statusBannerText = "${element.displayName} 재호출 중…"
+                activeElement = first,
+                activeStepIndex = AiElement.ALL_ORDERED.indexOf(first) + 1,
+                statusBannerText = bannerText(first, "재시도 준비 중…")
             )
         }
+        persistInternalOnly()
+
         activeRunJob = viewModelScope.launch {
-            runSequentialCouncil(roundId, targetList)
+            runRelay(roundId, finalSequence)
         }
     }
 
@@ -169,7 +206,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     if (res.status == ResponseStatus.LOADING || res.status == ResponseStatus.STREAMING) {
                         res.copy(
                             status = ResponseStatus.SKIPPED,
-                            errorHint = "사용자에 의해 중지됨"
+                            errorHint = "사용자에 의해 중지됨. [여기서부터 재시도]로 이어갈 수 있습니다."
                         )
                     } else res
                 }
@@ -189,46 +226,50 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 핵심 순차 실행 루프: Hydrogen → Helium → Neon → Carbon 순서대로 1개씩 로드
+     * "1/4 Hydrogen 조사 중" 형태의 진행 문구 생성
      */
-    private suspend fun runSequentialCouncil(roundId: String, sequence: List<AiElement>) {
+    private fun bannerText(element: AiElement, detail: String = ""): String {
+        val step = AiElement.ALL_ORDERED.indexOf(element) + 1
+        val base = "$step/4 ${element.progressLabel}"
+        return if (detail.isBlank()) base else "$base · $detail"
+    }
+
+    /**
+     * 핵심 릴레이 루프: Hydrogen → Helium → Neon → Carbon 순서로 1개씩 로드한다.
+     * 앞 단계의 정제된 답변을 매번 다시 모아 다음 단계 질문(q)에 포함시킨다.
+     * 중간 단계가 실패하면 즉시 중단하고, 실패한 말풍선의 [여기서부터 재시도]로 이어갈 수 있다.
+     */
+    private suspend fun runRelay(roundId: String, sequence: List<AiElement>) {
+        var haltedAt: AiElement? = null
         try {
-            sequence.forEachIndexed { idx, element ->
-                val round = findRound(roundId) ?: return
-                val stepNum = AiElement.ALL_ORDERED.indexOf(element) + 1
+            loop@ for ((idx, element) in sequence.withIndex()) {
+                val round = findRound(roundId) ?: break@loop
 
-                // 이미 모인 패널 답변으로 URL 조립 (Carbon은 H/He/Ne 요약 포함)
-                val collected = AiElement.PANEL_MEMBERS.mapNotNull { member ->
-                    val txt = round.responses[member]?.text?.trim().orEmpty()
-                    if (txt.isNotEmpty()) member to txt else null
-                }.toMap()
+                // 앞 단계에서 정제되어 저장된 답변을 모두 수집 (릴레이 문맥)
+                val collected = AiElement.ALL_ORDERED
+                    .takeWhile { it != element }
+                    .mapNotNull { prev ->
+                        val txt = round.responses[prev]?.text?.trim().orEmpty()
+                        if (txt.isNotEmpty()) prev to txt else null
+                    }.toMap()
 
-                val targetUrl = SearchUrlBuilder.buildUrl(
-                    element = element,
-                    originalQuestion = round.question,
-                    collectedAnswers = collected
-                )
+                val prompt = SearchUrlBuilder.buildPrompt(element, round.question, collected)
+                val targetUrl = SearchUrlBuilder.buildUrl(element, round.question, collected)
 
-                // 모델별 자연스러운 순차 대기 (첫 항목 제외)
+                // 봇 탐지 방지를 위한 자연스러운 간격 (첫 단계 제외)
                 if (idx > 0) {
-                    val waitMs = Random.nextLong(1800L, 2800L)
                     _uiState.update {
                         it.copy(
                             activeElement = element,
-                            activeStepIndex = stepNum,
-                            statusBannerText = "봇 탐지 방지 대기 후 ${element.displayName} 호출 준비 중…"
+                            activeStepIndex = AiElement.ALL_ORDERED.indexOf(element) + 1,
+                            statusBannerText = bannerText(element, "봇 탐지 방지 대기 중…")
                         )
                     }
-                    delay(waitMs)
+                    delay(Random.nextLong(1800L, 2800L))
                 }
 
-                // 상태를 로딩 중으로 갱신
                 updateResponse(roundId, element) {
-                    it.copy(
-                        status = ResponseStatus.LOADING,
-                        sourceUrl = targetUrl,
-                        errorHint = ""
-                    )
+                    it.copy(status = ResponseStatus.LOADING, sourceUrl = targetUrl, errorHint = "")
                 }
 
                 var finished = false
@@ -236,19 +277,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             activeElement = element,
-                            activeStepIndex = stepNum,
-                            statusBannerText = "${stepNum}/4 ${element.displayName} 의견 수신 중…"
+                            activeStepIndex = AiElement.ALL_ORDERED.indexOf(element) + 1,
+                            statusBannerText = bannerText(element)
                         )
                     }
 
                     val result = webExtractor.fetchModelAnswer(
                         element = element,
                         url = targetUrl,
-                        onStatusUpdate = { msg ->
+                        prompt = prompt,
+                        originalQuestion = round.question,
+                        onStatusUpdate = { detail ->
                             _uiState.update { state ->
-                                state.copy(statusBannerText = "${stepNum}/4 $msg")
+                                state.copy(statusBannerText = bannerText(element, detail))
                             }
-                            if (msg.contains("스트리밍")) {
+                            if (detail.contains("스트리밍")) {
                                 updateResponse(roundId, element) { old ->
                                     if (old.status == ResponseStatus.LOADING) {
                                         old.copy(status = ResponseStatus.STREAMING)
@@ -279,6 +322,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             _uiState.update {
                                 it.copy(
                                     showWebViewSheet = true,
+                                    isLoginSheet = false,
                                     webViewSheetTitle = if (result.kind == "CAPTCHA") {
                                         "보안 확인(캡차) 직접 해결"
                                     } else {
@@ -289,7 +333,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                         message = result.message,
                                         element = element
                                     ),
-                                    statusBannerText = "${element.displayName} · 사용자 확인 대기 중"
+                                    statusBannerText = bannerText(element, "사용자 확인 대기 중")
                                 )
                             }
                             val shouldRetry = deferred.await()
@@ -298,9 +342,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 updateResponse(roundId, element) {
                                     it.copy(
                                         status = ResponseStatus.SKIPPED,
-                                        errorHint = "보안 확인/로그인을 건너뛰었습니다."
+                                        errorHint = "보안 확인/로그인을 건너뛰었습니다. [여기서부터 재시도]로 이어갈 수 있습니다."
                                     )
                                 }
+                                persistInternalOnly()
+                                haltedAt = element
                                 finished = true
                             }
                         }
@@ -313,10 +359,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                 )
                             }
                             persistInternalOnly()
+                            haltedAt = element
                             finished = true
                         }
                     }
                 }
+
+                // 중간 단계가 실패/건너뜀이면 다음 단계는 문맥이 없으므로 즉시 중단
+                if (haltedAt != null) break@loop
             }
 
             _uiState.update {
@@ -328,7 +378,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             persistAutoBackupAsync()
-            emitToast("4원소 단톡방 응답 및 자동 백업이 완료되었습니다.")
+
+            val halted = haltedAt
+            if (halted != null) {
+                val step = AiElement.ALL_ORDERED.indexOf(halted) + 1
+                emitToast("$step/4 ${halted.displayName.substringBefore(" ·")} 단계에서 중단되었습니다. 말풍선의 [여기서부터 재시도]를 눌러 이어가세요.")
+            } else {
+                emitToast("4단계 릴레이가 완료되어 자동 백업했습니다.")
+            }
         } catch (_: kotlinx.coroutines.CancellationException) {
             // stopCurrentRun에서 상태 정리 처리
         } finally {
@@ -337,18 +394,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 상단 [로그인] 버튼: 구글 로그인/세션 확인용 내장 WebView 창 열기
+     * 상단 [구글 로그인] 버튼: 전체 화면 WebView로 로그인 후 www.google.com 세션 확인
      */
     fun openLoginSessionSheet() {
         _uiState.update {
             it.copy(
                 showWebViewSheet = true,
+                isLoginSheet = true,
                 webViewSheetTitle = "구글 로그인 / 세션 확인",
                 authPrompt = null
             )
         }
         viewModelScope.launch {
-            webExtractor.openUrl(SearchUrlBuilder.LOGIN_CHECK_URL)
+            webExtractor.openUrl(SearchUrlBuilder.LOGIN_URL)
         }
     }
 
@@ -359,6 +417,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 showWebViewSheet = true,
+                isLoginSheet = false,
                 webViewSheetTitle = title
             )
         }
@@ -371,29 +430,45 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * WebView 모달 닫기 (캡차/로그인 대기 중이었으면 재시도 여부 전달)
+     * 로그인 화면에서 닫을 때는 CookieManager.flush() 후 SID/SSID 쿠키로 세션을 확인한다.
      */
     fun closeWebViewSheet(resumeAfterAuth: Boolean = false) {
-        webExtractor.flushCookies()
+        val wasLoginSheet = _uiState.value.isLoginSheet
+        val loggedIn = webExtractor.flushCookies()
         val waiting = authResumeSignal
         _uiState.update {
             it.copy(
                 showWebViewSheet = false,
-                authPrompt = null
+                isLoginSheet = false,
+                authPrompt = null,
+                hasGoogleCookie = loggedIn
             )
         }
         if (waiting != null && !waiting.isCompleted) {
             waiting.complete(resumeAfterAuth)
-        } else if (resumeAfterAuth) {
-            emitToast("쿠키 및 로그인 세션이 저장되었습니다.")
+        } else if (wasLoginSheet && resumeAfterAuth) {
+            emitToast(
+                if (loggedIn) "구글 로그인 세션을 확인하고 저장했습니다."
+                else "아직 로그인 쿠키(SID/SSID)가 확인되지 않았습니다. 로그인을 끝낸 뒤 다시 눌러 주세요."
+            )
         }
     }
 
     /**
-     * WebView 모달에서 현재 열린 페이지 텍스트를 즉시 추출해 가장 최근/대기 중인 모델에 반영
+     * WebView 모달에서 현재 열린 페이지 텍스트를 즉시 추출(정제)해 지정 말풍선에 반영
      */
     fun captureCurrentWebViewToElement(roundId: String, element: AiElement) {
         viewModelScope.launch {
-            val snap = webExtractor.extractCurrentPageOnce()
+            val round = findRound(roundId) ?: return@launch
+            val collected = AiElement.ALL_ORDERED
+                .takeWhile { it != element }
+                .mapNotNull { prev ->
+                    val txt = round.responses[prev]?.text?.trim().orEmpty()
+                    if (txt.isNotEmpty()) prev to txt else null
+                }.toMap()
+            val prompt = SearchUrlBuilder.buildPrompt(element, round.question, collected)
+
+            val snap = webExtractor.extractCurrentPageOnce(prompt, round.question)
             if (snap == null || snap.text.length < 15) {
                 emitToast("현재 화면에서 충분한 답변 텍스트를 찾지 못했습니다. 페이지가 다 뜬 뒤 다시 눌러주세요.")
                 return@launch
@@ -408,7 +483,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             persistAutoBackupAsync()
-            _uiState.update { it.copy(showWebViewSheet = false, authPrompt = null) }
+            _uiState.update { it.copy(showWebViewSheet = false, isLoginSheet = false, authPrompt = null) }
             emitToast("${element.displayName} 말풍선에 현재 화면 텍스트를 담았습니다.")
         }
     }

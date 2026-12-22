@@ -6,8 +6,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 4원소 AI 모델 정의 및 지정된 구글 검색 AI 모드 웹 주소 조립기
- * 외부 유료 API나 API 키를 일절 사용하지 않고, 아래 4개 웹 검색 주소 규격만 사용한다.
+ * 4원소 AI 모델 정의 (4단계 순차 릴레이: Hydrogen → Helium → Neon → Carbon)
+ * 외부 유료 API나 API 키를 일절 사용하지 않고, 지정된 구글 검색 AI 모드 웹 주소 4개만 사용한다.
  */
 enum class AiElement(
     val key: String,
@@ -16,51 +16,44 @@ enum class AiElement(
     val roleTitle: String,
     val paramBadge: String,
     val accentHex: Long,
-    val rolePrompt: String
+    // 진행 배너에 표시할 단계 문구 (예: "1/4 Hydrogen 조사 중")
+    val progressLabel: String
 ) {
     HYDROGEN(
         key = "hydrogen",
         displayName = "Hydrogen · 핵심 조사",
         shortSymbol = "H",
-        roleTitle = "빠른 핵심·후보 조사",
+        roleTitle = "초안 및 후보 탐색",
         paramBadge = "기본 AI 모드",
         accentHex = 0xFF4DABF7,
-        rolePrompt = "너는 4원소 AI 단톡방의 첫 번째 전문가 'Hydrogen(빠른 핵심·후보 조사)'이야. " +
-            "아래 질문에 대해 가장 유명하고 검증된 핵심 후보 2~3가지와 주요 특징을 " +
-            "광고성 문구 없이 5줄 이내의 깔끔한 한국어 핵심 요약으로 브리핑해줘."
+        progressLabel = "Hydrogen 조사 중"
     ),
     HELIUM(
         key = "helium",
-        displayName = "Helium · 실속 분석",
+        displayName = "Helium · 실속 보완",
         shortSymbol = "He",
-        roleTitle = "가성비·실속 분석",
+        roleTitle = "Hydrogen 검토 및 보완",
         paramBadge = "arv=6",
         accentHex = 0xFFFFD43B,
-        rolePrompt = "너는 4원소 AI 단톡방의 두 번째 전문가 'Helium(가성비·실속 분석)'이야. " +
-            "아래 질문에 대해 가격 대비 만족도, 실제 이용자·현지인 평판, 주차·접근성·유지비 등 " +
-            "현실적인 실속 포인트를 5줄 이내의 한국어로 날카롭게 정리해줘."
+        progressLabel = "Helium 보완 중"
     ),
     NEON(
         key = "neon",
         displayName = "Neon · 팩트검증",
         shortSymbol = "Ne",
-        roleTitle = "단점·광고 필터링·팩트체크",
+        roleTitle = "앞선 두 모델 팩트체크·약점 비판",
         paramBadge = "arv=5",
         accentHex = 0xFF69DB7C,
-        rolePrompt = "너는 4원소 AI 단톡방의 세 번째 전문가 'Neon(단점·광고 필터링·팩트체크)'이야. " +
-            "아래 질문에 대해 협찬·과장 광고를 걸러내고 흔히 놓치는 단점, 호불호 요소, " +
-            "웨이팅·주의사항 및 대안까지 냉정하게 5줄 이내의 한국어로 검증해줘."
+        progressLabel = "Neon 팩트체크 중"
     ),
     CARBON(
         key = "carbon",
         displayName = "Carbon · 의장 판결",
         shortSymbol = "C",
-        roleTitle = "최종 의장 판결",
+        roleTitle = "전체 토론 종합 및 최종 결론",
         paramBadge = "arv=4",
         accentHex = 0xFFFF6B6B,
-        rolePrompt = "너는 4원소 AI 단톡방의 최종 결정권자 'Carbon 의장'이야. " +
-            "아래 [원래 질문]과 세 전문가(Hydrogen·Helium·Neon)의 의견을 교차 검증해 " +
-            "과장·중복을 걸러내고 최종 1순위 결론, 추천 이유, 상황별 선택지를 명쾌한 한국어로 판결해줘."
+        progressLabel = "Carbon 최종 판결 중"
     );
 
     companion object {
@@ -75,11 +68,28 @@ enum class AiElement(
 /**
  * 지정된 구글 검색 AI 모드 주소 규격 생성기
  * 도메인은 반드시 "https://" + "www.google.com" + "/search" 로 결합한다.
+ *
+ * [릴레이 규칙] 앞 모델의 '정제된' 답변 일부를 다음 모델의 질문(q)에 포함시켜 순차 로드한다.
+ * 질문 맨 앞에는 항상 {원래 질문}을 두어 구글 AI 모드 '대화목록' 제목이 깔끔하게 보이게 한다.
  */
 object SearchUrlBuilder {
     private val SEARCH_BASE_URL: String = "https://" + "www.google.com" + "/search"
-    const val LOGIN_CHECK_URL: String = "https://accounts.google.com/"
-    private const val MAX_SUMMARY_CHARS_PER_MODEL = 550
+    private val GOOGLE_HOME_URL: String = "https://" + "www.google.com" + "/"
+
+    /** 로그인 후 www.google.com 세션을 확인하기 위해 불러오는 주소 */
+    val SESSION_CHECK_URL: String = GOOGLE_HOME_URL
+
+    /** 구글 로그인 주소 (로그인 완료 시 www.google.com 으로 이동) */
+    val LOGIN_URL: String =
+        "https://" + "accounts.google.com" + "/ServiceLogin?hl=ko&continue=" + encodeQuery(GOOGLE_HOME_URL)
+
+    // 릴레이 전달 시 이전 모델 답변 최대 글자 수 (URL 길이 제한 방지)
+    private const val HELIUM_SEES_HYDROGEN = 450
+    private const val NEON_SEES_HYDROGEN = 350
+    private const val NEON_SEES_HELIUM = 350
+    private const val CARBON_SEES_HYDROGEN = 300
+    private const val CARBON_SEES_HELIUM = 300
+    private const val CARBON_SEES_NEON = 350
 
     /**
      * UTF-8 URL 인코딩 (웹의 encodeURIComponent와 동일하게 공백을 %20으로 처리)
@@ -89,46 +99,53 @@ object SearchUrlBuilder {
     }
 
     /**
-     * URL 길이 초과(HTTP 414) 방지를 위해 모델 답변 요약을 적정 길이로 압축한다.
+     * 이전 모델 답변의 핵심 앞부분만 최대 maxChars자까지 잘라 한 줄로 압축한다.
      */
-    fun summarizeForPrompt(raw: String, maxChars: Int = MAX_SUMMARY_CHARS_PER_MODEL): String {
-        val cleaned = raw
+    fun summarizeForPrompt(raw: String?, maxChars: Int): String {
+        val compact = raw.orEmpty()
             .replace("\r", "")
-            .replace(Regex("[ \\t]+"), " ")
-            .replace(Regex("\\n{3,}"), "\n\n")
+            .replace(Regex("\\s+"), " ")
             .trim()
-        return if (cleaned.length <= maxChars) {
-            cleaned
-        } else {
-            cleaned.take(maxChars).trimEnd() + "…"
-        }
+        if (compact.isEmpty()) return "(응답 없음)"
+        return if (compact.length <= maxChars) compact else compact.take(maxChars).trimEnd()
     }
 
     /**
-     * 모델 역할 프롬프트가 주입된 전체 질문 텍스트 생성
+     * 단계별 릴레이 질문 텍스트 생성 (이 문자열이 그대로 q 파라미터가 된다)
+     * collectedAnswers: 앞 단계에서 정제된 답변 (AiElement -> 순수 답변 본문)
      */
     fun buildPrompt(
         element: AiElement,
         originalQuestion: String,
         collectedAnswers: Map<AiElement, String> = emptyMap()
     ): String {
-        if (element != AiElement.CARBON) {
-            return "${element.rolePrompt}\n\n[질문]\n$originalQuestion"
-        }
+        val q = originalQuestion.trim()
+        val h = collectedAnswers[AiElement.HYDROGEN]
+        val he = collectedAnswers[AiElement.HELIUM]
+        val ne = collectedAnswers[AiElement.NEON]
 
-        val sb = StringBuilder()
-        sb.append(element.rolePrompt)
-        sb.append("\n\n[원래 질문]\n")
-        sb.append(originalQuestion)
+        return when (element) {
+            AiElement.HYDROGEN ->
+                "$q (핵심 정보와 대표 후보 위주로 5줄 이내로 빠르게 조사해줘)"
 
-        AiElement.PANEL_MEMBERS.forEach { member ->
-            val ans = collectedAnswers[member]?.trim().orEmpty()
-            if (ans.isNotEmpty()) {
-                sb.append("\n\n[${member.displayName} 의견]\n")
-                sb.append(summarizeForPrompt(ans))
-            }
+            AiElement.HELIUM ->
+                "$q\n" +
+                    "[앞선 Hydrogen 조사 결과]: ${summarizeForPrompt(h, HELIUM_SEES_HYDROGEN)}\n" +
+                    "위 조사 결과를 검토해서 빠진 정보나 실속·가성비 관점의 보완 의견을 5줄 이내로 덧붙여줘."
+
+            AiElement.NEON ->
+                "$q\n" +
+                    "[Hydrogen 의견]: ${summarizeForPrompt(h, NEON_SEES_HYDROGEN)}\n" +
+                    "[Helium 보완]: ${summarizeForPrompt(he, NEON_SEES_HELIUM)}\n" +
+                    "위 두 모델의 의견에서 틀린 팩트, 광고성 함정, 주의할 단점을 냉정하게 교차검증해줘."
+
+            AiElement.CARBON ->
+                "$q\n" +
+                    "[1단계 Hydrogen]: ${summarizeForPrompt(h, CARBON_SEES_HYDROGEN)}\n" +
+                    "[2단계 Helium]: ${summarizeForPrompt(he, CARBON_SEES_HELIUM)}\n" +
+                    "[3단계 Neon 검증]: ${summarizeForPrompt(ne, CARBON_SEES_NEON)}\n" +
+                    "너는 최종 의장이야. 앞선 3단계의 순차 논의를 모두 종합해 가장 정확하고 실용적인 최종 결론을 내려줘."
         }
-        return sb.toString()
     }
 
     /**

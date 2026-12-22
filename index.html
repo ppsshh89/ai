@@ -952,7 +952,6 @@
       const SEARCH_BASE_URL = "https://" + "www.google.com" + "/search";
       const STORAGE_KEY = "four_ai_kakao_launcher_v1";
       const BACKUP_FILE_NAME = "AI단톡방_자동백업.json";
-      const MAX_SUMMARY_CHARS_PER_AGENT = 550;
 
       // 2. 4원소 모델 메타데이터 및 역할 프롬프트
       const AGENTS = {
@@ -1097,36 +1096,84 @@
         });
       }
 
-      function summarizeForUrl(text, maxLen) {
-        const cleaned = String(text || "")
-          .replace(/\r/g, "")
-          .replace(/[ \t]+/g, " ")
-          .replace(/\n{3,}/g, "\n\n")
-          .trim();
-        if (cleaned.length <= maxLen) return cleaned;
-        return cleaned.slice(0, maxLen).trim() + "…";
+      // 이전 모델 답변의 핵심 앞부분만 최대 maxLen자까지 한 줄로 압축 (URL 길이 제한 방지)
+      function relaySnippet(text, maxLen) {
+        const compact = String(text || "").replace(/\s+/g, " ").trim();
+        if (!compact) return "(응답 없음)";
+        return compact.length <= maxLen ? compact : compact.slice(0, maxLen).trim();
       }
 
+      function answerOf(round, key) {
+        return round.responses[key] ? round.responses[key].text : "";
+      }
+
+      // 4단계 순차 릴레이 질문 조립: 맨 앞은 항상 {원래 질문} (구글 AI 모드 대화목록 제목용)
       function buildModelPrompt(round, agentKey) {
-        const ag = AGENTS[agentKey];
-        if (agentKey !== "carbon") {
-          return ag.rolePrompt + "\n\n[질문]\n" + round.question;
+        const q = round.question.trim();
+        if (agentKey === "hydrogen") {
+          return q + " (핵심 정보와 대표 후보 위주로 5줄 이내로 빠르게 조사해줘)";
         }
-        const parts = [
-          ag.rolePrompt,
-          "",
-          "[원래 질문]",
-          round.question
-        ];
-        MEMBER_ORDER.forEach(function (k) {
-          const ans = round.responses[k] && round.responses[k].text;
-          if (ans && ans.trim()) {
-            parts.push("");
-            parts.push("[" + AGENTS[k].name + " 의견]");
-            parts.push(summarizeForUrl(ans, MAX_SUMMARY_CHARS_PER_AGENT));
-          }
-        });
-        return parts.join("\n");
+        if (agentKey === "helium") {
+          return q + "\n" +
+            "[앞선 Hydrogen 조사 결과]: " + relaySnippet(answerOf(round, "hydrogen"), 450) + "\n" +
+            "위 조사 결과를 검토해서 빠진 정보나 실속·가성비 관점의 보완 의견을 5줄 이내로 덧붙여줘.";
+        }
+        if (agentKey === "neon") {
+          return q + "\n" +
+            "[Hydrogen 의견]: " + relaySnippet(answerOf(round, "hydrogen"), 350) + "\n" +
+            "[Helium 보완]: " + relaySnippet(answerOf(round, "helium"), 350) + "\n" +
+            "위 두 모델의 의견에서 틀린 팩트, 광고성 함정, 주의할 단점을 냉정하게 교차검증해줘.";
+        }
+        return q + "\n" +
+          "[1단계 Hydrogen]: " + relaySnippet(answerOf(round, "hydrogen"), 300) + "\n" +
+          "[2단계 Helium]: " + relaySnippet(answerOf(round, "helium"), 300) + "\n" +
+          "[3단계 Neon 검증]: " + relaySnippet(answerOf(round, "neon"), 350) + "\n" +
+          "너는 최종 의장이야. 앞선 3단계의 순차 논의를 모두 종합해 가장 정확하고 실용적인 최종 결론을 내려줘.";
+      }
+
+      // 복사해 온 AI 모드 화면 텍스트에서 순수 답변 본문만 남기는 정제기 (앱의 AnswerCleaner와 동일 규칙)
+      function cleanAnswerText(raw, prompt, originalQuestion) {
+        let text = String(raw || "").replace(/\r/g, "").replace(/\u00a0/g, " ");
+
+        // 1) "에 대한 AI 모드 대답" 문구가 있으면 그 줄의 바로 다음 줄부터 본문
+        const mark = "에 대한 AI 모드 대답";
+        const idx = text.indexOf(mark);
+        if (idx >= 0) {
+          const nl = text.indexOf("\n", idx);
+          text = nl >= 0 ? text.slice(nl + 1) : "";
+        }
+
+        // 2) 하단 "AI 대답에는 오류가 있을 수 있습니다" 이후 푸터 제거
+        text = text.replace(/AI\s*(대답|답변)에는\s*오류가\s*있을\s*수\s*있습니다[\s\S]*$/, "");
+
+        // 3) 질문 프롬프트 원문(공백/줄바꿈 차이 허용) 통째로 제거
+        const escape = function (t) { return t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); };
+        const tokens = String(prompt || "").trim().split(/\s+/).filter(Boolean);
+        if (tokens.length >= 3) {
+          try {
+            text = text.replace(new RegExp(tokens.map(escape).join("\\s*"), "g"), "");
+          } catch (e) { /* 정규식 실패 시 다음 단계로 진행 */ }
+        }
+
+        // 상단에 남은 질문 에코 줄(… 로 잘린 경우 포함) 제거
+        const normPrompt = String(prompt || "").replace(/\s+/g, "");
+        const qHead = String(originalQuestion || "").replace(/\s+/g, "").slice(0, 20);
+        const lines = text.split("\n");
+        while (lines.length) {
+          const line = lines[0].trim();
+          if (!line) { lines.shift(); continue; }
+          const norm = line.replace(/\s+/g, "").replace(/[….]+$/, "");
+          const isEcho = (norm.length >= 6 && normPrompt.indexOf(norm) !== -1) ||
+                         (qHead.length >= 8 && norm.indexOf(qHead) === 0);
+          if (isEcho) lines.shift(); else break;
+        }
+        text = lines.join("\n");
+
+        // 4) "검색 중" 진행 문구 줄 제거
+        text = text.replace(/^[ \t]*검색\s*중[.…·\s]*$/gm, "");
+
+        return text.split("\n").map(function (l) { return l.replace(/\s+$/, ""); })
+          .join("\n").replace(/\n{3,}/g, "\n\n").trim();
       }
 
       function buildModelUrl(round, agentKey) {
@@ -1519,14 +1566,16 @@
       function applyAnswer(roundId, agentKey, rawText) {
         const round = findRound(roundId);
         if (!round) return;
-        const cleaned = String(rawText || "").trim();
+        const rawTrimmed = String(rawText || "").trim();
+        // 프롬프트 에코, "검색 중", 하단 오류 안내 푸터를 제거한 순수 답변만 저장
+        const cleaned = cleanAnswerText(rawTrimmed, buildModelPrompt(round, agentKey), round.question);
         round.responses[agentKey].text = cleaned;
         round.responses[agentKey].savedAt = cleaned ? nowTimeLabel() : "";
 
         // 다음 대기 모델 자동 지정
         const nextKey = getNextPendingAgent(round);
         state.activeTarget = nextKey ? { roundId: round.id, agentKey: nextKey } : null;
-        if (cleaned) lastAppliedClipText = cleaned;
+        if (cleaned) lastAppliedClipText = rawTrimmed;
 
         saveState();
         hideClipboardBar();

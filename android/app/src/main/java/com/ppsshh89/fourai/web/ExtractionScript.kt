@@ -103,8 +103,6 @@ object ExtractionScript {
 
             const NOISE_LINES = [
               'AI 개요', 'AI 모드', 'AI 대답', 'AI 답변',
-              'AI 대답에는 오류가 있을 수 있습니다.',
-              'AI 답변에는 오류가 있을 수 있습니다.',
               '생성형 AI는 실험용입니다.',
               '자세히 알아보기', '더보기', '모두 표시', '접기',
               '좋아요', '싫어요', '공유', '복사', '피드백 보내기', '피드백',
@@ -246,8 +244,8 @@ object ExtractionScript {
             }
 
             // 과도하게 긴 본문은 깔끔하게 상한 적용
-            if (bestText.length > 2600) {
-              bestText = bestText.slice(0, 2600).trim() + '\n…(이하 생략)';
+            if (bestText.length > 8000) {
+              bestText = bestText.slice(0, 8000).trim();
             }
 
             const status = bestText.length >= 25 ? (isStreaming ? 'STREAMING' : 'READY') : 'LOADING';
